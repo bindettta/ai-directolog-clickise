@@ -7,6 +7,24 @@ description: "Работа AI-директолога по базе ответо�
 
 Используй этот скилл как рабочую оболочку над базой ответов Вадима и существующим скиллом `yandex-direct-strokov`.
 
+## Данные из API
+
+Для первого этапа разработки используй read-only сборщик
+`integrations.collector.ReadOnlyCollector`. Он объединяет данные клиентов
+`integrations.yandex_direct.YandexDirectClient` и
+`integrations.wordstat.WordstatClient` в одном результате:
+
+```python
+from integrations.collector import ReadOnlyCollector
+
+data = ReadOnlyCollector.from_environment().collect(phrase="тестовый запрос")
+```
+
+Поле `mode` должно оставаться `read_only`. Данные из `direct` и `wordstat`
+сначала проверяются на полноту и свежесть, затем используются для анализа и
+рекомендаций. Методы записи в API на этом этапе отсутствуют. Не передавай
+токены и ключи в модель и не выводи их в отчёт.
+
 ## Источники и приоритет
 
 1. Последние явно согласованные решения в базе Вадима.

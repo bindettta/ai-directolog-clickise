@@ -38,6 +38,24 @@
 В репозиторий они не записываются. Методы изменения кампаний намеренно не
 реализованы до отдельного этапа практики и явного разрешения.
 
+## Общий сборщик для скилла
+
+`integrations/collector.py` — единая read-only граница между API и скиллом.
+`ReadOnlyCollector.collect()` возвращает кампании Директа и, если передана
+фраза, данные Wordstat в одном словаре. Сборщик можно создать из окружения
+через `ReadOnlyCollector.from_environment()`.
+
+Рекомендуемый запуск через защищённые файлы секретов:
+
+```bash
+export YANDEX_DIRECT_OAUTH_TOKEN_FILE=/home/agent/.secrets/yandex-direct-token
+export YANDEX_DIRECT_CLIENT_LOGIN=your-client-login
+export YANDEX_WORDSTAT_API_KEY_FILE=/home/agent/.secrets/yandex-wordstat-key
+export YANDEX_WORDSTAT_FOLDER_ID_FILE=/home/agent/.secrets/yandex-wordstat-folder-id
+```
+
+Значения секретов не выводить в логи и не передавать в модель.
+
 Локальная проверка:
 
 ```bash
