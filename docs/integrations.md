@@ -48,10 +48,10 @@
 Рекомендуемый запуск через защищённые файлы секретов:
 
 ```bash
-export YANDEX_DIRECT_OAUTH_TOKEN_FILE=/home/agent/.secrets/yandex-direct-token
+export YANDEX_DIRECT_OAUTH_TOKEN_FILE=/path/to/secrets/yandex-direct-token
 export YANDEX_DIRECT_CLIENT_LOGIN=your-client-login
-export YANDEX_WORDSTAT_API_KEY_FILE=/home/agent/.secrets/yandex-wordstat-key
-export YANDEX_WORDSTAT_FOLDER_ID_FILE=/home/agent/.secrets/yandex-wordstat-folder-id
+export YANDEX_WORDSTAT_API_KEY_FILE=/path/to/secrets/yandex-wordstat-key
+export YANDEX_WORDSTAT_FOLDER_ID_FILE=/path/to/secrets/yandex-wordstat-folder-id
 ```
 
 Значения секретов не выводить в логи и не передавать в модель.

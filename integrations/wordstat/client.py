@@ -19,7 +19,7 @@ class WordstatClient:
         self.http = http or JsonHttpClient()
         self.endpoint = endpoint
 
-    def top_requests(self, phrase: str, num_phrases: int = 10) -> dict:
+    def top_requests(self, phrase: str, num_phrases: int = 10, *, region=None) -> dict:
         """Return related popular queries for a phrase."""
         if not phrase.strip():
             raise ValueError("phrase must not be empty")
@@ -30,6 +30,10 @@ class WordstatClient:
             "folderId": self.folder_id,
             "numPhrases": str(num_phrases),
         }
+        if region is not None:
+            if not region.isascii() or not region.isdigit() or not 1 <= len(region) <= 10 or int(region) == 0:
+                raise ValueError("Invalid region")
+            payload["regions"] = [region]
         result = self.http.post(
             self.endpoint,
             {"Authorization": f"Api-Key {self.api_key}"},

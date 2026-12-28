@@ -7,3 +7,5 @@ secrets/
 __pycache__/
 .pytest_cache/
 *.log
+
+.local-projects/

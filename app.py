@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
 """Dependency-free first MVP: brief -> readiness audit -> draft plan."""
-from dataclasses import asdict, dataclass
+import json
+import re
+import pagespeed
+import xlsx_audit
+import preflight
+import projects
+from ad_fields import extensions, coverage
+from versions import CONTROLS
+from assistants import revision, demand, propose
+from dataclasses import dataclass
+from draft import build, diagnose, validate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 
@@ -18,13 +28,24 @@ class Brief:
 FIELDS = {
     "niche": "Ниша", "website": "Сайт или посадочная страница",
     "geography": "География", "goal": "Цель кампании",
-    "budget": "Рекламный бюджет", "lead_definition": "Определение лида",
+    "budget": "Бюджет на неделю, ₽", "lead_definition": "Определение лида",
+}
+
+
+QUESTIONS = {
+    "niche": "Что именно продаём?",
+    "website": "Куда ведём посетителя?",
+    "geography": "В каких городах принимаете заказы?",
+    "goal": "Что должен сделать посетитель?",
+    "budget": "Сколько рублей готовы выделить на неделю?",
+    "lead_definition": "Какая заявка считается целевой?",
 }
 
 
 def audit_brief(brief: Brief) -> dict:
     missing = [label for field, label in FIELDS.items() if not getattr(brief, field).strip()]
-    return {"ready": not missing, "missing": missing}
+    errors = [] if missing else validate(brief)
+    return {"ready": not missing and not errors, "missing": missing, "errors": errors}
 
 
 def campaign_plan(brief: Brief) -> dict:
@@ -47,7 +68,54 @@ def esc(value: str) -> str:
             .replace('"', "&quot;").replace("'", "&#x27;"))
 
 
-def render(brief: Brief, result: str = "") -> bytes:
+def preview(draft):
+    settings = draft["Настройки для согласования"]
+    checks = draft["Перед запуском"]
+    budget = " · ".join(f"{esc(channel)} {amount:,} ₽".replace(",", " ")
+                        for channel, amount in settings["Бюджет на неделю, ₽"].items())
+    qa = draft["Контроль семантики"]
+    review_rows = "".join(f'<li>{esc(row["Фраза"])} · {esc(row["Тип спроса"])} · {esc(row["Статус"])} · {esc(row["Причина"])}</li>'
+                          for row in qa["Разбор"] if row["Статус"] != "В плане")
+    ads = list(draft["Варианты объявлений"])
+    if draft.get("Выбранное объявление"):
+        ads.insert(0, draft["Выбранное объявление"])
+    cards = ""
+    for ad in ads:
+        label = ("Выбор из предложений модели" if ad is draft.get("Выбранное объявление")
+                 else ad["Сегмент"])
+        cards += (f'<article><small>{esc(label)}</small><h3>{esc(ad["Заголовок"])}</h3>'
+                  f'<p>{esc(ad["Текст"])}</p>{esc(", ".join(ad.get("Запросы", [])))}</article>')
+    issues = list(dict.fromkeys(checks["Открытые вопросы"] + checks["Требуют проверки"]))
+    items = "".join(f"<li>{esc(issue)}</li>" for issue in issues)
+    details = "".join(f"<h3>{esc(k)}</h3><pre>{esc(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, indent=2))}</pre>"
+                      for k, v in draft.items())
+    return (f'<section class="result"><h2>Предпросмотр кампании</h2>'
+            f'<strong>{esc(draft["Проект"])} · {esc(draft["Регион"])}</strong>'
+            f'<p>Спрос · {esc(draft["Срочность спроса"]["Категория"])}</p>'
+            f'<p>На неделю · {budget}</p><p>{esc(checks["Статус"])}</p>'
+            f'<p>Адрес перехода<br>{esc(settings["URL для проверки"])}</p>'
+            f'<h3>Контроль семантики</h3><p>В плане {qa["В плане"]} из {qa["Всего"]} · '
+            f'Проверить {qa["Проверить"]} · Конфликты {qa["Конфликт"]} · Повторы {qa["Повтор"]}</p>'
+            f'<ul>{review_rows}</ul>'
+            f'<h3>Что проверить ({len(issues)})</h3><ul>{items}</ul>'
+            f'<h3>Объявления · {esc(draft["Источник фраз"])}</h3>'
+            f'<div class="grid">{cards or "Нет подходящих вариантов"}</div>'
+            f'<details><summary>Все данные черновика</summary>{details}</details></section>')
+
+
+def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=False, services=()) -> bytes:
+    extra = extra or {}
+    account = extra.get("account", "demo")
+    project = extra.get("project", "Основной")
+    choices = "".join(f'<option {"selected" if x == account else ""}>{esc(x)}</option>'
+                      for x in projects.profiles())
+    options = "".join(f'<label>{label}<textarea name="{key}">{esc(extra.get(key, ""))}</textarea></label>'
+                      for key, label in [("phrases", "Фразы по одной на строку"), ("exclusions", "Минус-фразы по одной на строку"), ("benefit", "Подтверждённое преимущество"),
+                         ("links", "Быстрые ссылки, до 8 строк. Заголовок | Описание | URL"),
+                         ("callouts", "Уточнения по одному на строку, до 25 символов"),
+                         ("share", "Доля Поиска, % от недельного бюджета. Остаток на РСЯ"),
+                         ("hours", "Дни, часы показов и часовой пояс"),
+                         ("counter", "ID счётчика Метрики"), ("objective", "ID цели Метрики")])
     fields = "".join(
         f'<label>{label}<input name="{field}" value="{esc(getattr(brief, field))}" required></label>'
         for field, label in FIELDS.items() if field not in {"goal", "lead_definition"}
@@ -56,36 +124,219 @@ def render(brief: Brief, result: str = "") -> bytes:
         f'<label>{FIELDS[field]}<textarea name="{field}" required>{esc(getattr(brief, field))}</textarea></label>'
         for field in ("goal", "lead_definition")
     )
+    external = """<button formnovalidate formaction="/verify">Проверить доступ к Директу без изменений</button>
+
+<details><summary>Внешние сервисы • запросы могут быть платными</summary>
+<p>Wordstat получит нишу и ID региона. Модель получит бриф, фразы и регламент с 40 правилами. Это увеличивает объём платного запроса. Используйте обезличенные данные. Результаты сохраняются в проекте. Добавьте нужные фразы кнопками и выберите объявление перед экспортом.</p>
+<button formaction="/landing">Анализ HTML публичной HTTPS-страницы</button><p>Google получит адрес страницы. Указывайте только публичный URL без секретов.</p><button formaction="/pagespeed">Проверить PageSpeed перед запуском</button>
+<button formaction="/demand">Запросить фразы Wordstat</button>
+<button formaction="/suggest">Отправить бриф модели</button></details>""" if not jury else "<p>Тестовый режим · Внешние сервисы отключены. Проекты доступны всем участникам этого теста до перезапуска.</p>"
+    if jury and services:
+        external = "<p>Общий тестовый проект. Используйте обезличенные данные. Число запросов ограничено.</p>"
+        if "/demand" in services:
+            external += '<button formaction="/demand">Запросить фразы Wordstat</button> Передаются ниша и ID региона.<br>'
+        if "/suggest" in services:
+            external += '<button formaction="/suggest">Отправить бриф модели</button> Передаются бриф, фразы и регламент.'
     html = f"""<!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AI-директолог</title>
-<style>body{{font:16px system-ui;max-width:820px;margin:40px auto;padding:0 20px;background:#f7f7f5}}main{{background:#fff;padding:28px;border:1px solid #ddd;border-radius:14px}}h1{{margin-top:0}}.grid{{display:grid;grid-template-columns:1fr 1fr;gap:14px}}label{{display:flex;flex-direction:column;gap:6px;margin-top:14px;font-weight:600}}input,textarea{{font:inherit;padding:10px;border:1px solid #bbb;border-radius:8px}}textarea{{min-height:70px}}button{{margin-top:18px;padding:11px 18px;background:#1f6feb;color:#fff;border:0;border-radius:8px;font-weight:700}}.result{{margin-top:24px;padding:18px;background:#eef4ff;border-radius:10px}}@media(max-width:650px){{.grid{{display:block}}}}</style>
-<main><h1>AI-директолог</h1><p>Первый срез: бриф → проверка готовности → черновой план.</p>
-<form method="post"><div class="grid">{fields}</div>{textareas}<button>Проверить бриф</button></form>{result}</main>"""
+<style>.result{{overflow-wrap:anywhere}}article{{background:white;padding:16px;border-radius:10px}}article h3{{color:#174c95;margin:6px 0}}.result summary{{cursor:pointer;padding:16px 0}}body{{font:16px system-ui;max-width:820px;margin:40px auto;padding:0 20px;background:#f7f7f5}}main{{background:#fff;padding:28px;border:1px solid #ddd;border-radius:14px}}h1{{margin-top:0}}.grid{{display:grid;grid-template-columns:1fr 1fr;gap:14px}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}.grid>*{{min-width:0}}label{{display:flex;flex-direction:column;gap:6px;margin-top:14px;font-weight:600}}input,textarea{{font:inherit;padding:10px;border:1px solid #bbb;border-radius:8px}}textarea{{min-height:70px}}button{{margin-top:18px;padding:11px 18px;background:#1f6feb;color:#fff;border:0;border-radius:8px;font-weight:700}}.result{{margin-top:24px;padding:18px;background:#eef4ff;border-radius:10px}}@media(max-width:650px){{.grid{{display:block}}}}</style>
+<main><h1>AI-директолог</h1><p>Локальный черновик • Без запуска рекламы</p>
+{xlsx_audit.FORM}
+<form method="get" action="/"><label>Кабинет Директа · demo работает без доступа<select name="account">{choices}</select></label>
+<label>Проект<input name="project" maxlength="60" required value="{esc(project)}"></label>
+<button>Открыть проект</button></form>
+<p>Открыто: <strong>{esc(account)} / {esc(project)}</strong>. При переключении сначала сохраните изменения. Используйте обезличенные данные. Материалы хранятся локально.</p>
+<form id="campaign" method="post" action="/">
+<input type="hidden" name="account" value="{esc(account)}"><input type="hidden" name="project" value="{esc(project)}">
+
+<div class="grid">{fields}</div>{textareas}{options}
+<label>ID региона Яндекса для Wordstat (сверьте с географией)<input name="region" inputmode="numeric" value="{esc(extra.get('region',''))}"></label>
+{CONTROLS}{controls}<br><button formnovalidate>Проверить бриф</button>
+<button>Собрать черновик</button><button formaction="/export">Скачать локальный черновик JSON</button>
+{external}</form>{result}
+<hr><h2>Проверка одного теста</h2><p>Введите данные за один период. Рекомендации не меняют кабинет.</p>
+<form method="post" action="/check"><div class="grid">
+<label>Расход, ₽<input type="number" min="0" name="spend" required></label>
+<label>Целевой CPA, ₽<input type="number" min="1" name="cpa" required></label>
+<label>Целевые лиды<input type="number" min="0" name="leads" required></label></div>
+<label><span><input type="checkbox" name="mature"> Срок квалификации прошёл</span></label>
+<label>Клики за тот же период (необязательно)<input type="number" min="0" name="clicks"></label>
+<label><span><input type="checkbox" name="manual"> Ручное управление ставками</span></label>
+<label><span><input type="checkbox" name="verified"> CRM подтверждает уникальные целевые лиды</span></label>
+<label><span><input type="checkbox" name="stable"> Данных достаточно, результат повторяется в сопоставимых периодах</span></label>
+<label><span><input type="checkbox" name="approved"> Согласован лимит теста 5 CPA</span></label>
+<button>Проверить тест</button></form></main>"""
     return html.encode("utf-8")
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, body: bytes):
-        self.send_response(200)
+    jury = False
+    services = ()
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "same-origin")
+        super().end_headers()
+
+    def reply(self, body: bytes, status=200):
+        self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
         self.wfile.write(body)
 
+    def valid_origin(self, post=False):
+        host = self.headers.get("Host")
+        public = getattr(self.server, "public_host", "")
+        port = self.server.server_port
+        allowed = (public,) if public else (f"127.0.0.1:{port}", f"localhost:{port}")
+        return host in allowed and (not post or self.headers.get("Origin") ==
+                                    ("https://" if public else "http://") + host)
+
     def do_GET(self):  # noqa: N802
-        self.reply(render(Brief()))
+        if not self.valid_origin():
+            return self.send_error(403)
+        if self.path.split("?")[0] != "/":
+            return self.send_error(404)
+        args = parse_qs(self.path.partition("?")[2])
+        account = args.get("account", ["demo"])[0]
+        project = args.get("project", ["Основной"])[0].strip()
+        try:
+            store = projects.Project(account, project)
+        except ValueError:
+            return self.send_error(400)
+        fields = store.get("current", "brief") or {}
+        fields.update(account=account, project=project)
+        self.reply(render(Brief(**{k: fields.get(k, "") for k in FIELDS}), extra=fields, jury=self.jury, services=self.services))
 
     def do_POST(self):  # noqa: N802
-        length = int(self.headers.get("Content-Length", 0))
-        data = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True)
-        brief = Brief(**{field: data.get(field, [""])[0] for field in FIELDS})
+        if self.path not in ("/", "/audit", "/verify", "/export", "/check", "/suggest", "/demand", "/pagespeed", "/landing"):
+            return self.send_error(404)
+        if (self.jury or self.path != "/check") and not self.valid_origin(post=True):
+            return self.send_error(403)
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if self.path == "/audit":
+                if not 0 < length <= xlsx_audit.LIMIT + 16384:
+                    return self.send_error(413)
+                status, result = xlsx_audit.upload(self.headers, self.rfile.read(length))
+                return self.reply(result, status)
+            if not 0 < length <= 32768:
+                return self.send_error(413)
+            data = parse_qs(self.rfile.read(length).decode(), max_num_fields=24)
+            values = {k: v[0].strip() for k, v in data.items()}
+            if any(len(v) > 4000 or len(v.splitlines()) > 100 for v in values.values()):
+                return self.send_error(413)
+            if self.path == "/check":
+                numbers = [int(values[k]) for k in ("spend", "cpa", "leads")]
+                if any(abs(n) > 10**12 for n in numbers):
+                    raise ValueError
+                clicks = int(values["clicks"]) if values.get("clicks") else None
+                if clicks is not None and not 0 <= clicks <= 10**12:
+                    raise ValueError
+                note = diagnose(*numbers, "mature" in values, "approved" in values,
+                                stable="stable" in values, verified="verified" in values,
+                                manual="manual" in values, clicks=clicks)
+                return self.reply(('<meta charset="utf-8"><h2>Рекомендация</h2><p>'
+                                   + esc(note) + '</p><p>Изменений в кабинете нет. Вернитесь назад к брифу.</p>').encode())
+        except (ValueError, KeyError):
+            return self.send_error(400)
+        brief = Brief(**{field: values.get(field, "") for field in FIELDS})
+        account, project = values.get("account", "demo"), values.get("project", "Основной")
+        try:
+            store = projects.Project(account, project)
+        except ValueError:
+            return self.send_error(400)
+        if self.path == "/verify":
+            try:
+                projects.verify(account)
+                note = "Чтение кампаний подтверждено. Права на запись не проверялись."
+            except (ValueError, RuntimeError, OSError):
+                note = "Чтение не подтверждено. Проверьте выбор кабинета и доступ OAuth."
+            return self.reply(render(brief, "<section class='result'>" + note + "</section>", values))
+        controls = ""
         audit = audit_brief(brief)
+        region = values.get("region", "")
+        if self.path == "/demand" and not re.fullmatch("[1-9][0-9]{0,9}", region):
+            audit["errors"].append("Какой числовой ID региона Яндекса использовать для Wordstat?")
+            audit["ready"] = False
         if audit["ready"]:
-            plan = campaign_plan(brief)
-            steps = "".join(f"<li>{esc(step)}</li>" for step in plan["steps"])
-            result = f"<section class='result'><h2>Бриф готов</h2><ol>{steps}</ol><p>{esc(plan['safety_note'])}</p></section>"
+            draft = build(brief, **{k: values.get(k, "") for k in ("phrases", "benefit", "exclusions")})
+            source = {key: values.get(key, "") for key in (*FIELDS, "phrases", "benefit", "exclusions")}
+            local = {k: values.get(k, "") for k in ("links", "callouts", "share", "hours", "counter", "objective")}
+            draft["Расширения для всех вариантов · на проверку"] = extensions({**source, **local})
+            draft["Версия брифа"] = revision(dict(source, region=region, account=account, project=project, **local))
+            draft["ID региона Wordstat"] = region or "не задан"
+            version = draft["Версия брифа"]
+            draft["Кабинет Директа"] = account
+            draft["Проект"] = project
+            store.put("current", "brief", {**source, **local, "region": region})
+            demand_id = revision([account, project, brief.niche, brief.geography, region])
+            try:
+                if self.path == "/landing":
+                    store.put(version, "site", preflight.inspect_site(source, version))
+                elif self.path == "/pagespeed":
+                    store.put(version, "psi", pagespeed.check(brief.website, version))
+                elif self.path in ("/demand", "/suggest"):
+                    key, kind = (demand_id, "demand") if self.path == "/demand" else (version, "model")
+                    if self.jury and store.get(key, kind) is not None:
+                        draft["Сервис"] = "Использован сохранённый результат. Повторного запроса нет."
+                    elif self.jury and not self.server.quota.reserve(self.path):
+                        draft["Ошибка сервиса"] = "Лимит запросов исчерпан. Локальный черновик доступен."
+                    else:
+                        value = demand(brief.niche, region=region) if kind == "demand" else propose(source)
+                        store.put(key, kind, value)
+            except (RuntimeError, ValueError, TypeError, KeyError, IndexError, OSError):
+                draft["Ошибка сервиса"] = "Запрос не выполнен. Показаны последние сохранённые результаты этой версии."
+            site = store.get(version, "site") or {}
+            report = store.get(version, "psi") or {}
+            draft["PageSpeed перед запуском"] = report or "Нет замеров для этой версии."
+            demand_result = store.get(demand_id, "demand")
+            if demand_result:
+                draft[f"Wordstat • {brief.geography} • ID {region}"] = demand_result
+                controls += '<details open><summary>Wordstat · добавьте подходящие фразы</summary>'
+                for group in demand_result["Запросы за 30 дней"].values():
+                    for term, count in group.items():
+                        controls += f'<button type="button" class="term" data-term="{esc(term)}">+ {esc(term)} ({count})</button> '
+                controls += "</details>"
+                terms = [t for group in demand_result["Запросы за 30 дней"].values() for t in group]
+                counts = {t: n for group in demand_result["Запросы за 30 дней"].values() for t, n in group.items()}
+                active = set()
+                for row in draft["Контроль семантики"]["Разбор"]:
+                    row["Wordstat за 30 дней"] = counts.get(row["Фраза"])
+                    if row["Статус"] == "В плане":
+                        active.add(row["Фраза"])
+                draft["Фразы из текущего Wordstat в плане"] = [t for t in terms if t in active]
+            model = store.get(version, "model")
+            if model:
+                draft["Предложения модели для проверки"] = model
+                ads = [ad for g in model["Гипотезы модели"] for ad in g["Варианты"]]
+                choice_id = revision([version, model])
+                if values.get("choice_id") == choice_id:
+                    store.put(choice_id, "choice", values.get("choice", ""))
+                choice = store.get(choice_id, "choice") or ""
+                controls += f'<input type="hidden" name="choice_id" value="{choice_id}"><label>Объявление для экспорта<select name="choice"><option value="">Не выбрано</option>'
+                for i, ad in enumerate(ads, 1):
+                    selected = "selected" if str(i) == choice else ""
+                    controls += f'<option value="{i}" {selected}>{i}. {esc(ad["Заголовок"])} — {esc(ad["Текст"])}</option>'
+                    if selected:
+                        draft["Выбранное объявление"] = ad
+                controls += "</select></label>"
+            draft = {"Полнота объявления": coverage(draft, local), **draft}
+            preflight.prepare(draft, source, dict(local, region=region), site,
+                              report if report.get("Версия") == version else {})
+            if self.path == "/export":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Disposition", "attachment; filename=campaign.json")
+                self.end_headers()
+                return self.wfile.write(json.dumps(draft, ensure_ascii=False, indent=2).encode())
+            result = preview(draft)
+            notice = draft.get("Ошибка сервиса") or draft.get("Сервис")
+            if notice:
+                result = f'<p role="status">{esc(notice)}</p>' + result
         else:
-            result = f"<section class='result'><h2>Нужны уточнения</h2><p>Не хватает: {', '.join(map(esc, audit['missing']))}</p></section>"
-        self.reply(render(brief, result))
+            result = "<section class='result'><h2>Проверьте бриф</h2>" + "<br>".join(esc(q) for q in [QUESTIONS[k] for k in FIELDS if not getattr(brief, k).strip()] + audit["errors"]) + "</section>"
+        self.reply(render(brief, result, values, controls, jury=self.jury, services=self.services))
 
     def log_message(self, *_args):
         pass
