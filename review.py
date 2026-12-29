@@ -52,9 +52,17 @@ def rp_brand(product):
     name = parts[0]
     latin = "abvgdezijklmnoprstufhy"
     cyr = "абвгдезийклмнопрстуфхы"
-    return {name, name.translate(str.maketrans(latin + "c", cyr + "к")),
+    variants = {name, name.translate(str.maketrans(latin + "c", cyr + "к")),
             name.translate(str.maketrans(cyr, latin)),
             name.translate(str.maketrans(cyr, latin.replace("k", "c")))}
+    for variant in tuple(variants):
+        if variant.startswith("е"):
+            variants.add("э" + variant[1:])
+        if variant.startswith("э"):
+            base = "е" + variant[1:]
+            variants.update((base, base.translate(str.maketrans(cyr, latin)),
+                             base.translate(str.maketrans(cyr, latin.replace("k", "c")))))
+    return variants
 
 
 def related_query(product, term):

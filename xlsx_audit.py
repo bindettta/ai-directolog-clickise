@@ -9,6 +9,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile, BadZipFile
 import zlib
 
+import audit_model
 from demand import report
 from review import norm
 
@@ -21,6 +22,16 @@ FORM = """<details id="audit"><summary>Аудит кампании по отчё
 <label>Продукт или бренд<input name="product" required maxlength="120" placeholder="Например, NOVA RP"></label>
 <label>Отчёт Директа<input type="file" name="report" accept=".xlsx" required></label>
 <button>Открыть аудит в новой вкладке</button></form></details>"""
+
+
+def form(enabled):
+    if not enabled:
+        return FORM
+    return FORM.replace("</form>", """<p>Дополнительно для одной кампании. Модель получит канал,
+суммарные расходы, клики и конверсии по сегментам и число аномальных строк.
+Один платный запрос по тарифу провайдера. Файл, бренд, номера кампаний,
+площадки и тексты запросов не передаются.</p>
+<button formaction="/audit-ai">Открыть аудит с ИИ</button></form>""")
 
 
 def parts(headers, body):
@@ -162,7 +173,7 @@ def conclusion(channel, items, anomalies):
             + "".join(f"<li>{step}</li>" for step in steps) + "</ol></section>")
 
 
-def render(product, data):
+def render(product, data, *, ai=False):
     rows = list(read_rows(data))
     if not rows:
         raise ValueError
@@ -188,6 +199,16 @@ summary{cursor:pointer;color:#174c95}li{margin:12px 0}h1{font-size:26px}</style>
     for (number, channel), items in groups.items():
         html.append(f"<h2>{channel} · № {number}</h2><article>{metrics(items)}</article>")
         html.append(conclusion(channel, items, anomalies[number]))
+        if ai:
+            if len(groups) != 1:
+                note = "Для ИИ выберите одну кампанию. Запрос не отправлен."
+            else:
+                try:
+                    note = audit_model.analyze(channel, items, anomalies[number])
+                except (RuntimeError, ValueError, TypeError, LookupError, OSError, AttributeError):
+                    note = "Ответ модели получить не удалось. Локальный аудит доступен. Повторный запрос может быть платным."
+            html.append('<h3>Гипотезы ИИ · требуют проверки</h3><article style="white-space:pre-wrap">'
+                        + escape(note) + '</article>')
         html.append("<h3>Детализация по сегментам</h3>")
         buckets = defaultdict(list)
         for x in items:
@@ -200,9 +221,9 @@ summary{cursor:pointer;color:#174c95}li{margin:12px 0}h1{font-size:26px}</style>
     return "".join(html).encode()
 
 
-def upload(headers, body):
+def upload(headers, body, *, ai=False):
     try:
-        return 200, render(*parts(headers, body))
+        return 200, render(*parts(headers, body), ai=ai)
     except (ValueError, KeyError, IndexError, BadZipFile, InvalidOperation, ET.ParseError,
             RuntimeError, EOFError, zlib.error, LookupError, OverflowError):
         return 400, ('<meta charset="utf-8">Не удалось прочитать отчёт. Проверьте формат XLSX, один лист, '

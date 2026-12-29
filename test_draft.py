@@ -61,7 +61,29 @@ class DraftTests(unittest.TestCase):
         self.assertIn("запись к стоматологу", result["Поиск"]["Запись"])
         self.assertTrue(any("запись к стоматологу" in ad["Запросы"]
                             for ad in result["Варианты объявлений"]))
-        self.assertIn("Запись", [x["Сегмент"] for x in result["ТЗ на креативы"]])
+        self.assertEqual(["Широкие ключи", "Сайты конкурентов", "Интересы"],
+                         [x["Сегмент"] for x in result["ТЗ на креативы"]])
+
+    def test_start_limits(self):
+        def export(**fields):
+            data = dict(self.data, niche="Наркология", **fields)
+            return json.loads(self.post("/export", **data)[1])["Настройки для согласования"]["Корректировки"]
+        self.assertNotIn("−100%", export())
+        self.assertIn("уточнить", export())
+        row = "Младше 18 лет | Только взрослые"
+        self.assertIn("Согласовано в брифе — Младше 18 лет −100%", export(approved_limits=row))
+        self.assertIn("Предложение", export(candidate_limits=row))
+        self.assertNotIn("−100%", export(approved_limits="дети"))
+        self.assertIn("±20%", export())
+
+    def test_rsya_separate(self):
+        data = dict(self.data, share="0", rsya_terms="база отдыха", rsya_sites="example.org",
+                    rsya_interests="Отдых и путешествия")
+        card = json.loads(self.post("/export", **data)[1])["Структура кампаний"]["Кампании"][0]
+        self.assertEqual(("Максимум конверсий", "За клики"), (card["Стратегия"], card["Оплата"]))
+        self.assertEqual([x["Условия"] for x in card["Группы РСЯ"]],
+                         [["база отдыха"], ["example.org"], ["Отдых и путешествия"]])
+        self.assertTrue(all("rsya_{campaign_id}" in x["Параметры URL"] for x in card["Группы РСЯ"]))
 
     def test_intent_boundaries(self):
         from draft import detect_intent

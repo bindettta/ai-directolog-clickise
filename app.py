@@ -2,8 +2,10 @@
 """Dependency-free first MVP: brief -> readiness audit -> draft plan."""
 import json
 import re
+import rsya_frames
 import pagespeed
 import xlsx_audit
+from campaign_plan import assemble
 import preflight
 import projects
 from ad_fields import extensions, coverage
@@ -73,6 +75,26 @@ def preview(draft):
     checks = draft["Перед запуском"]
     budget = " · ".join(f"{esc(channel)} {amount:,} ₽".replace(",", " ")
                         for channel, amount in settings["Бюджет на неделю, ₽"].items())
+    structure = ""
+    for card in draft["Структура кампаний"]["Кампании"]:
+        structure += f'<h4>{esc(card["Канал"])} · {card["На неделю"]} ₽ в неделю</h4>'
+        for group in card.get("Группы", []):
+            structure += (f'<details><summary>{esc(group["Название"])} · фраз {len(group["Фразы"])} · '
+                          f'вариантов объявлений {len(group["Варианты"])}</summary>'
+                          f'<p>{esc(", ".join(group["Фразы"]))}</p>'
+                          f'<p>Быстрые ссылки · {len(group["Быстрые ссылки"])} · Уточнения · {len(group["Уточнения"])} · {esc(group["Параметры URL"])}</p>'
+                          f'<p>{esc(group["Корректировки"])}</p>'
+                          + "".join(f'<p>{esc(ad["Заголовок"])} — {esc(ad["Текст"])}</p>'
+                                    for ad in group["Варианты"]) + "</details>")
+        if card.get("Канал") == "РСЯ":
+            structure += f'<p>Рекомендуем согласовать «{esc(card["Стратегия"])}» с оплатой {esc(card["Оплата"].lower())}. Проверьте цель Метрики.</p>'
+        if "Параметры URL" in card:
+            structure += f'<p>{esc(card["Параметры URL"])}</p>'
+        for group in card.get("Группы РСЯ", []):
+            structure += (f'<p><b>{esc(group["Название"])}</b> · '
+                          f'{esc(", ".join(group["Условия"]) or "Нужно заполнить")}</p>')
+        if "Задания" in card:
+            structure += f'<p>Заданий на креативы — {len(card["Задания"])}</p>'
     qa = draft["Контроль семантики"]
     review_rows = "".join(f'<li>{esc(row["Фраза"])} · {esc(row["Тип спроса"])} · {esc(row["Статус"])} · {esc(row["Причина"])}</li>'
                           for row in qa["Разбор"] if row["Статус"] != "В плане")
@@ -94,6 +116,9 @@ def preview(draft):
             f'<p>Спрос · {esc(draft["Срочность спроса"]["Категория"])}</p>'
             f'<p>На неделю · {budget}</p><p>{esc(checks["Статус"])}</p>'
             f'<p>Адрес перехода<br>{esc(settings["URL для проверки"])}</p>'
+            f'<p>Поиск · {esc(settings["Стратегия для обсуждения"])}</p>'
+            f'<p>Корректировки · {esc(settings["Корректировки"])}</p>'
+            f'<h3>Структура кампаний</h3>{structure or "Бюджет пока не распределён."}'
             f'<h3>Контроль семантики</h3><p>В плане {qa["В плане"]} из {qa["Всего"]} · '
             f'Проверить {qa["Проверить"]} · Конфликты {qa["Конфликт"]} · Повторы {qa["Повтор"]}</p>'
             f'<ul>{review_rows}</ul>'
@@ -114,6 +139,14 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
                          ("links", "Быстрые ссылки, до 8 строк. Заголовок | Описание | URL"),
                          ("callouts", "Уточнения по одному на строку, до 25 символов"),
                          ("share", "Доля Поиска, % от недельного бюджета. Остаток на РСЯ"),
+                         ("approved_limits", "Согласованные исключения из брифа, по строке «Сегмент | Причина». Только для текущего проекта"),
+                         ("candidate_limits", "Предложения на согласование, по строке «Сегмент | Причина»"),
+                         ("segment_history", "История кабинета по сегментам, период, расход, качество заявок и продажи"),
+                         ("rsya_terms", "РСЯ · Широкие темы ВЧ и СЧ, по одной в строке"),
+                         ("rsya_sites", "РСЯ · Сайты конкурентов для подбора похожей аудитории, по одному в строке"),
+                         ("rsya_interests", "РСЯ · Интересы из справочника Директа, по одному в строке"),
+                         ("cpa", "Цена конверсии на Поиске, ₽"),
+                         ("confirmed", "Цель проверена и есть статистика заявок? Да / нет"),
                          ("hours", "Дни, часы показов и часовой пояс"),
                          ("counter", "ID счётчика Метрики"), ("objective", "ID цели Метрики")])
     fields = "".join(
@@ -141,7 +174,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AI-директолог</title>
 <style>.result{{overflow-wrap:anywhere}}article{{background:white;padding:16px;border-radius:10px}}article h3{{color:#174c95;margin:6px 0}}.result summary{{cursor:pointer;padding:16px 0}}body{{font:16px system-ui;max-width:820px;margin:40px auto;padding:0 20px;background:#f7f7f5}}main{{background:#fff;padding:28px;border:1px solid #ddd;border-radius:14px}}h1{{margin-top:0}}.grid{{display:grid;grid-template-columns:1fr 1fr;gap:14px}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}.grid>*{{min-width:0}}label{{display:flex;flex-direction:column;gap:6px;margin-top:14px;font-weight:600}}input,textarea{{font:inherit;padding:10px;border:1px solid #bbb;border-radius:8px}}textarea{{min-height:70px}}button{{margin-top:18px;padding:11px 18px;background:#1f6feb;color:#fff;border:0;border-radius:8px;font-weight:700}}.result{{margin-top:24px;padding:18px;background:#eef4ff;border-radius:10px}}@media(max-width:650px){{.grid{{display:block}}}}</style>
 <main><h1>AI-директолог</h1><p>Локальный черновик • Без запуска рекламы</p>
-{xlsx_audit.FORM}
+{xlsx_audit.form(not jury)}
 <form method="get" action="/"><label>Кабинет Директа · demo работает без доступа<select name="account">{choices}</select></label>
 <label>Проект<input name="project" maxlength="60" required value="{esc(project)}"></label>
 <button>Открыть проект</button></form>
@@ -153,7 +186,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <label>ID региона Яндекса для Wordstat (сверьте с географией)<input name="region" inputmode="numeric" value="{esc(extra.get('region',''))}"></label>
 {CONTROLS}{controls}<br><button formnovalidate>Проверить бриф</button>
 <button>Собрать черновик</button><button formaction="/export">Скачать локальный черновик JSON</button>
-{external}</form>{result}
+{external}</form><p><a href="/rsya-frames" target="_blank" rel="noopener">РСЯ · Подготовить фото в четырёх форматах</a></p>{result}
 <hr><h2>Проверка одного теста</h2><p>Введите данные за один период. Рекомендации не меняют кабинет.</p>
 <form method="post" action="/check"><div class="grid">
 <label>Расход, ₽<input type="number" min="0" name="spend" required></label>
@@ -195,6 +228,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         if not self.valid_origin():
             return self.send_error(403)
+        if self.path == "/rsya-frames":
+            return self.reply(rsya_frames.PAGE.encode())
         if self.path.split("?")[0] != "/":
             return self.send_error(404)
         args = parse_qs(self.path.partition("?")[2])
@@ -209,16 +244,18 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(render(Brief(**{k: fields.get(k, "") for k in FIELDS}), extra=fields, jury=self.jury, services=self.services))
 
     def do_POST(self):  # noqa: N802
-        if self.path not in ("/", "/audit", "/verify", "/export", "/check", "/suggest", "/demand", "/pagespeed", "/landing"):
+        if self.path not in ("/", "/audit", "/audit-ai", "/verify", "/export", "/check", "/suggest", "/demand", "/pagespeed", "/landing"):
             return self.send_error(404)
         if (self.jury or self.path != "/check") and not self.valid_origin(post=True):
             return self.send_error(403)
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if self.path == "/audit":
+            if self.path in ("/audit", "/audit-ai"):
+                if self.jury and self.path == "/audit-ai":
+                    return self.send_error(403)
                 if not 0 < length <= xlsx_audit.LIMIT + 16384:
                     return self.send_error(413)
-                status, result = xlsx_audit.upload(self.headers, self.rfile.read(length))
+                status, result = xlsx_audit.upload(self.headers, self.rfile.read(length), ai=self.path == "/audit-ai")
                 return self.reply(result, status)
             if not 0 < length <= 32768:
                 return self.send_error(413)
@@ -262,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
         if audit["ready"]:
             draft = build(brief, **{k: values.get(k, "") for k in ("phrases", "benefit", "exclusions")})
             source = {key: values.get(key, "") for key in (*FIELDS, "phrases", "benefit", "exclusions")}
-            local = {k: values.get(k, "") for k in ("links", "callouts", "share", "hours", "counter", "objective")}
+            local = {k: values.get(k, "") for k in ("approved_limits", "candidate_limits", "segment_history", "rsya_terms", "rsya_sites", "rsya_interests", "links", "callouts", "share", "hours", "counter", "objective", "cpa", "confirmed")}
             draft["Расширения для всех вариантов · на проверку"] = extensions({**source, **local})
             draft["Версия брифа"] = revision(dict(source, region=region, account=account, project=project, **local))
             draft["ID региона Wordstat"] = region or "не задан"
@@ -324,6 +361,9 @@ class Handler(BaseHTTPRequestHandler):
             draft = {"Полнота объявления": coverage(draft, local), **draft}
             preflight.prepare(draft, source, dict(local, region=region), site,
                               report if report.get("Версия") == version else {})
+            layout = draft["Структура кампаний"] = assemble(draft)
+            draft["Перед запуском"]["Открытые вопросы"].extend(layout["Проверить"])
+            draft["Перед запуском"]["Версия материалов"] = revision([draft["Перед запуском"]["Версия материалов"], layout])
             if self.path == "/export":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")

@@ -85,7 +85,7 @@ def inspect_site(data, version):
     for key, label in [("niche", "Продукт"), ("geography", "Регион"), ("benefit", "Преимущество")]:
         value = data.get(key, "").strip()
         if value:
-            matches[label] = value.casefold() in body.casefold()
+            matches[label] = value.casefold().replace("‑", "-") in body.casefold().replace("‑", "-")
             if not matches[label]:
                 issues.append(f"{label} — точного совпадения в HTML нет. Сверить вручную.")
     if "h1" not in page.tags:
@@ -150,29 +150,71 @@ def prepare(draft, data, settings, site, psi):
     url = urlsplit(data["website"])
     params = dict(parse_qsl(url.query, keep_blank_values=True))
     added = {}
-    for k, v in dict(utm_source="yandex", utm_medium="cpc", utm_campaign=version).items():
+    for k, v in dict(utm_source="yandex_direct", utm_medium="cpc", utm_campaign=version).items():
         if k in params and params[k] != v:
             issues.append("Проверить существующую метку " + k)
         if k not in params:
             added[k] = v
+    from campaign_plan import tracking_params
     media = []
-    for group in draft["Сегменты по намерению · гипотезы"]:
-        intent = group["Сегмент"]
-        scene = {"Стоимость": "Показать состав предложения без неподтверждённых цен",
-                 "Запись": "Показать, как выбрать время и записаться",
-                 "Заказ": "Показать процесс заказа и следующий шаг",
-                 "Общий спрос": "Показать продукт в использовании"}[intent]
-        media.append({"Сегмент": intent, "Продукт": data["niche"], "Сюжет": scene,
-                      "Призыв": group["Действие"], "Макеты для адаптации": ["1:1", "16:9"],
-                      "Проверка": "Сверить с посадочной, проверить права, читаемость и обрезку на телефоне."})
+    audiences = []
+    if not mixed and share != "100":
+        for key, label, scene in [
+            ("rsya_terms", "Широкие ключи", "Показать продукт в использовании и основную выгоду"),
+            ("rsya_sites", "Сайты конкурентов", "Показать подтверждённое преимущество без чужих брендов"),
+            ("rsya_interests", "Интересы", "Показать сценарий для тех, кто пока выбирает формат")]:
+            items = list(dict.fromkeys(x.strip() for x in settings.get(key, "").splitlines() if x.strip()))
+            audiences.append({"Название": label, "Условия": items,
+                              "Параметры URL": tracking_params("РСЯ"),
+                              "Статус": "На проверку" if items else "Требуется заполнить"})
+            media.append({"Сегмент": label, "Продукт": data["niche"], "Сюжет": scene,
+                          "Призыв": draft["Цель"], "Макеты для адаптации": ["1:1", "16:9", "4:3", "3:4"],
+                          "Проверка": "Сверить посадочную, заголовки, тексты, уточнения, ссылки и кадрирование."})
+        draft["РСЯ"]["Группы РСЯ"] = audiences
     draft["Аудит посадочной"] = site or "Нет анализа текущей версии."
     draft["ТЗ на креативы"] = [] if mixed or share == "100" else media
+    from campaign_plan import search_strategy
     draft["Настройки для согласования"] = {
         "Бюджет на неделю, ₽": split, "Регион": data["geography"], "Расписание": settings.get("hours"),
         "Счётчик": settings.get("counter"), "Цель Метрики": settings.get("objective"),
-        "Стратегия для обсуждения": "Максимум конверсий после проверки цели и объёма данных",
-        "Корректировки": "Без изменений до проверки статистики сегментов",
+        "Стратегия для обсуждения": search_strategy(split.get("Поиск"), settings),
+        "Корректировки": adjustments(data, settings, issues),
         "URL для проверки": url._replace(query="&".join(filter(None, (url.query, urlencode(added))))).geturl()}
     draft["Перед запуском"] = {"Версия материалов": revision(draft), "Открытые вопросы": issues,
         "Требуют проверки": draft["До запуска"] + draft["Полнота объявления"]["Сверить с форматом вручную"],
         "Статус": "Только черновик. Требуется отдельное согласование этой версии. Запуск недоступен."}
+
+
+def adjustments(data, settings, issues):
+    lines = []
+    seen = set()
+    for field in ("approved_limits", "candidate_limits"):
+        for row in settings.get(field, "").splitlines():
+            if not row.strip():
+                continue
+            parts = [v.strip() for v in row.split("|")]
+            if len(parts) != 2 or not all(parts):
+                issues.append("Уточнить сегмент и причину исключения в брифе")
+                continue
+            segment, reason = parts
+            key = segment.casefold()
+            if key in seen:
+                issues.append("Сверить повторное исключение " + segment)
+                lines = [line for line in lines if line[0] != key]
+                continue
+            seen.add(key)
+            status = "Согласовано в брифе" if field == "approved_limits" else "Предложение"
+            if field == "candidate_limits":
+                issues.append("Согласовать исключение сегмента " + segment)
+            lines.append((key, f"{status} — {segment} −100% ({reason})."))
+    brief = (data.get("niche", "") + " " + data.get("lead_definition", "")).lower()
+    result = [line for _, line in lines]
+    if re.search(r"нарколог|18\+|совершеннолет", brief) and not seen.intersection(
+            {"младше 18", "младше 18 лет", "до 18", "до 18 лет"}):
+        question = "Младше 18 лет — уточнить, допускает ли бриф обращения несовершеннолетних и родственников до исключения."
+        issues.append(question)
+        result.append(question)
+    history = settings.get("segment_history", "").strip()
+    return " ".join(["Старт.", *(result or ["Без исключений."]),
+        "История — " + (history or "данные не предоставлены") + ".",
+        "Проверить совместимость со стратегией. После запуска сравнить прибыль, стоимость покупателя и качество заявок. При нехватке данных оставить без изменений. Самостоятельно до ±20% от согласованного значения раз в 14 дней на сегмент или реже. Выход за лимит и новые полные исключения согласовать."])
