@@ -64,3 +64,24 @@ class Audit(TestCase):
         page = self.upload(self.book(rows))[1].decode()
         self.assertNotIn("Проверить расход без конверсий", page)
         self.assertIn("«Аудитория»", page)
+
+class TrendTests(TestCase):
+    book = Audit.book
+    def test_weekly(self):
+        rows = [["День","Поисковый запрос","№ Кампании","Расход, ₽","Клики","Конверсии","Тип условия показа"],
+                ["15.10.2026","x","1","1","1","0","Фраза"],
+                ["01.10.2026","x","1","100","10","2","Фраза"],
+                ["08.10.2026","x","1","200","10","1","Автотаргетинг"]]
+        page = xlsx_audit.render('a',self.book(rows),'<script>').decode()
+        self.assertIn('CPA вырос в 4.00',page)
+        self.assertIn('часть недели',page)
+        self.assertIn('&lt;script&gt;',page)
+        self.assertIn('Автотаргетинг',page)
+
+    def test_multiple_campaigns(self):
+        rows = [["Поисковый запрос","№ Кампании","Расход, ₽","Клики","Конверсии"],
+                ["q","1","10","2","1"],["q","2","50","3","1"]]
+        page = xlsx_audit.render('a',self.book(rows)).decode()
+        self.assertIn('несколько кампаний',page)
+        self.assertIn('CPA 10.00',page)
+        self.assertIn('CPA 50.00',page)

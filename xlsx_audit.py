@@ -10,6 +10,7 @@ from zipfile import ZipFile, BadZipFile
 import zlib
 
 import audit_model
+import audit_trends
 from demand import report
 from review import norm
 
@@ -20,6 +21,9 @@ FORM = """<details id="audit"><summary>Аудит кампании по отчё
 Один лист, до 5 МБ и 10 000 строк с заголовками. Файл не сохраняется.</p>
 <form action="/audit" method="post" enctype="multipart/form-data" target="_blank" rel="noopener">
 <label>Продукт или бренд<input name="product" required maxlength="120" placeholder="Например, NOVA RP"></label>
+<label>История изменений и внешних событий (необязательно)
+<textarea name="events" maxlength="1500" placeholder="Дата, номер кампании, что изменилось. Без персональных данных"></textarea></label>
+<p>Для разбора по неделям добавьте в Excel столбец «День». История видна только в этом отчёте и не передаётся модели.</p>
 <label>Отчёт Директа<input type="file" name="report" accept=".xlsx" required></label>
 <button>Открыть аудит в новой вкладке</button></form></details>"""
 
@@ -38,11 +42,11 @@ def parts(headers, body):
     boundary = headers.get_boundary()
     if headers.get_content_type() != "multipart/form-data" or not boundary or len(boundary) > 70:
         raise ValueError
-    start, first, second, end = body.split(b"--" + boundary.encode("ascii"), 3)
-    if start or end.rstrip() != b"--":
+    start, *parts_list, end = body.split(b"--" + boundary.encode("ascii"), 4)
+    if len(parts_list) not in (2,3) or start or end.rstrip() != b"--":
         raise ValueError
     fields = {}
-    for part in (first, second):
+    for part in parts_list:
         head, value = part.split(b"\r\n\r\n", 1)
         if len(head) > 4096 or not value.endswith(b"\r\n"):
             raise ValueError
@@ -54,7 +58,10 @@ def parts(headers, body):
     product = fields["product"].decode().strip()
     if not 0 < len(product) <= 120 or len(fields["report"]) > LIMIT:
         raise ValueError
-    return product, fields["report"]
+    events = fields.get("events", b"").decode()
+    if len(events)>1600:
+        raise ValueError
+    return product, fields["report"], events
 
 
 def elements(book, path, tag):
@@ -104,7 +111,7 @@ def read_rows(data):
                 if required <= labels:
                     if "Поисковый запрос" not in labels and not {"Название площадки", "Тип условия показа", "Тип площадки"} <= labels:
                         raise ValueError
-                    keep = required | {"Поисковый запрос", "Название площадки", "Тип условия показа",
+                    keep = required | {"День", "Поисковый запрос", "Название площадки", "Тип условия показа",
                                        "Тип площадки", "Упоминания брендов в запросах", "Категория запроса"}
                     header = {k:v for k,v in cells.items() if v in keep}
                 continue
@@ -173,12 +180,14 @@ def conclusion(channel, items, anomalies):
             + "".join(f"<li>{step}</li>" for step in steps) + "</ol></section>")
 
 
-def render(product, data, *, ai=False):
+def render(product, data, events="", *, ai=False):
     rows = list(read_rows(data))
     if not rows:
         raise ValueError
+    raw = defaultdict(list)
     anomalies = defaultdict(int)
     for row, _ in rows:
+        raw[row["№ Кампании"]].append(row)
         if Decimal(row["Конверсии"].replace(",", ".")) > Decimal(row["Клики"].replace(",", ".")):
             anomalies[row["№ Кампании"]] += 1
     groups = defaultdict(list)
@@ -188,17 +197,29 @@ def render(product, data, *, ai=False):
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Аудит Директа</title>
 <style>body{font:16px/1.5 system-ui;color:#162946;max-width:850px;margin:auto;padding:18px;overflow-wrap:anywhere}
 article,details{padding:14px;background:#eff5fc;border-radius:12px;margin:12px 0}
-summary{cursor:pointer;color:#174c95}li{margin:12px 0}h1{font-size:26px}</style>
+table{border-collapse:collapse;width:100%;text-align:right}td,th{padding:8px;white-space:nowrap;border-bottom:1px solid #ddd}td:first-child,th:first-child{text-align:left}summary{cursor:pointer;color:#174c95}li{margin:12px 0}h1{font-size:26px}</style>
 <a href="/#audit">Другой отчёт</a>''', f'<h1>Аудит · {escape(product)}</h1>',
             escape(rows[0][1]), f' · Строк в отчёте — {len(rows)}',
             '<p>Суммы по строкам могут отличаться от итога из-за округления. Конверсии могут включать несколько целей. Изменений в Директе нет.</p>']
+    if len(groups) > 1:
+        html.append(f'<article>В отчёте несколько кампаний или каналов — {len(groups)}. '
+                    'Показатели разделены по номеру и каналу. Не приписывайте общий CPA одной кампании. '
+                    'Перед сложением выгрузок проверьте пересечения по номеру и датам.</article>')
     def metrics(items):
         cost, clicks, goals = (sum(x[i] for x in items) for i in (4,5,6))
         cpa = f"{cost/goals:.2f} ₽" if goals else "—"
         return f"{cost:.2f} ₽ · кликов {clicks} · конверсий {goals} · CPA {cpa}"
     for (number, channel), items in groups.items():
         html.append(f"<h2>{channel} · № {number}</h2><article>{metrics(items)}</article>")
+        html.append(audit_trends.render(raw[number], events))
         html.append(conclusion(channel, items, anomalies[number]))
+        if channel == "Поиск":
+            html.append('<details><summary>Как выбрать объём трафика при ручных ставках</summary>'
+                        '<p>Учитывайте нишу и экономику проекта. Ориентир средней цены клика равен '
+                        'допустимому CPL, умноженному на долю кликов с уникальной заявкой. '
+                        'Сначала исключите повторы звонков и форм. Ставка в аукционе может отличаться.</p>'
+                        '<p>Если верхние позиции слишком дороги, согласуйте тест на более низких позициях. '
+                        'Сравните цену, объём и качество заявок за сопоставимые периоды.</p></details>')
         if ai:
             if len(groups) != 1:
                 note = "Для ИИ выберите одну кампанию. Запрос не отправлен."

@@ -13,7 +13,14 @@ PROMPT = """Ты аналитик и стратег Яндекс Директа.
 Не выдумывай факты, бизнес, цели, периоды или нормативы. Конверсии не равны
 уникальным лидам. Не суммируй пересекающиеся показатели. Не обещай экономию,
 не предлагай отключения без проверки, не утверждай, что что-то изменено.
-При нехватке данных задай конкретный вопрос. До 180 слов, обычный текст."""
+Агрегаты не показывают динамику. Не объясняй разницу перезапуском, аукционом
+или стратегией без истории. Для Поиска проверь состав трафика, CPC и CR отдельно.
+При ручных ставках выбирай объём трафика по нише и экономике. Если верхние позиции
+дороги, предложи тест ниже. Ориентир среднего CPC = допустимый CPL × доля кликов
+с уникальной заявкой. Не подставляй события вместо заявок и не выдавай CPC за ставку.
+Не исключай категорию целиком по названию. При малом числе событий предложи наблюдение.
+При выполнении целей допустимо сохранить настройки. Для теста укажи одну переменную,
+критерий остановки и согласование с владельцем. При нехватке данных задай конкретный вопрос. До 180 слов, обычный текст."""
 
 
 def analyze(channel, items, anomalies, http=None):
@@ -27,13 +34,17 @@ def analyze(channel, items, anomalies, http=None):
     for stats in segments.values():
         stats["рубли"] = str(round(stats["рубли"], 2))
     data = {"канал": channel, "сегменты": segments, "строк с конверсиями сверх кликов": anomalies}
+    return complete(PROMPT, data, http)
+
+
+def complete(prompt, data, http=None):
     url = secret("DRAFT_CHAT_URL")
     if urlsplit(url).scheme != "https":
         raise ValueError
     response = (http or JsonHttpClient(timeout=45)).post(
         url, {"Authorization": "Bearer " + secret("DRAFT_CHAT_KEY")},
         {"model": secret("AUDIT_CHAT_MODEL", required=False) or secret("DRAFT_CHAT_MODEL"), "max_completion_tokens": 1500,
-         "messages": [{"role":"system","content":PROMPT},
+         "messages": [{"role":"system","content":prompt},
                       {"role":"user","content":json.dumps(data, ensure_ascii=False)}]})
     choice = response["choices"][0]
     text = choice["message"]["content"]
