@@ -24,6 +24,15 @@ class Audit(TestCase):
             z.writestr("xl/worksheets/sheet1.xml", xml + "</worksheet>")
         return buf.getvalue()
 
+    def test_group_breakdown(self):
+        rows = [["Поисковый запрос","№ Кампании","Расход, ₽","Клики","Конверсии","Название группы","№ Группы"],
+                ["a","12","15","3","1","&lt;b&gt;","1"], ["b","12","10","2","0","&lt;b&gt;","1"],
+                ["c","12","5","1","0","&lt;b&gt;","2"]]
+        status, page = self.upload(self.book(rows))
+        self.assertEqual(status, 200)
+        self.assertIn("&lt;b&gt; · № 1</td><td>25.00</td><td>5</td><td>1</td><td>20.00</td><td>25.00", page.decode())
+        self.assertIn("№ 2</td><td>5.00</td><td>1</td><td>0</td><td>0.00</td><td>—", page.decode())
+
     def test_search(self):
         rows = [["Поисковый запрос","№ Кампании","Расход, ₽","Клики","Конверсии"],
                 ["Итого","","15","3","1"], ["&lt;script&gt;","12","15","3","1"]]
@@ -85,3 +94,26 @@ class TrendTests(TestCase):
         self.assertIn('несколько кампаний',page)
         self.assertIn('CPA 10.00',page)
         self.assertIn('CPA 50.00',page)
+
+class EconomicsTest(TestCase):
+    def test_limits(self):
+        limits, crm = xlsx_audit.economics(dict(cpl=b"100", cpql=b"150", crm=b"1 2 1\n2 0"))
+        rows = [{"Расход, ₽":"200","Клики":"10"}]
+        page = xlsx_audit.lead_report(rows, limits, crm["1"])
+        self.assertIn("100.00 ₽ · предел 100 ₽ · в пределах", page)
+        self.assertIn("200.00 ₽ · предел 150 ₽ · выше", page)
+        self.assertIn("нет данных CRM", xlsx_audit.lead_report(rows, limits, crm["2"]))
+
+    def test_invalid(self):
+        for text in (b"1 2 3", b"2 1\n2 2", b"1 -1"):
+            with self.assertRaises(xlsx_audit.InputError):
+                xlsx_audit.economics(dict(crm=text))
+
+    def test_unverified(self):
+        from unittest.mock import patch
+        book = Audit().book([["Поисковый запрос","№ Кампании","Расход, ₽","Клики","Конверсии"],
+                             ["x","1","12","2","1"]])
+        with patch("audit_model.analyze") as model:
+            page = xlsx_audit.render("x", book, ai=True)
+            model.assert_not_called()
+            self.assertIn("Цели не подтверждены", page.decode())

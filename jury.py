@@ -45,14 +45,50 @@ class JuryHandler(Handler):
         self.end_headers()
         return False
 
+    def owner(self):
+        if not self.valid_origin(post=self.command == "POST"):
+            return self.send_error(403)
+        folder = Path.home() / ".secrets"
+        key = folder / "aidirectolog-owner"
+        if not key.is_file() or key.stat().st_mode & 0o077:
+            return self.send_error(404)
+        password = key.read_bytes().strip()
+        expected = b"Basic " + base64.b64encode(b"owner:" + password)
+        if len(password) < 24 or not secrets.compare_digest(
+                self.headers.get("Authorization", "").encode(), expected):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="Owner"')
+            self.end_headers()
+            return
+        from integrations.yandex_direct.client import YandexDirectClient
+        import owner_dashboard
+        days = int(self.path.partition("=")[2] or 30)
+        try:
+            token = (folder / "yandex-direct-token").read_text().strip()
+            login = (folder / "aidirectolog-login").read_text().strip()
+            if not re.fullmatch(r"[a-zA-Z0-9._-]{1,80}", login):
+                raise ValueError
+            rows = YandexDirectClient(token, login).get_campaigns(
+                ["Id", "Name", "State"])["result"]["Campaigns"]
+        except Exception:
+            return self.reply("Директ недоступен".encode(), 502)
+        self.reply(owner_dashboard.render(login, token, rows, days, self.command == "POST"))
+
+    def is_owner_page(self):
+        return re.fullmatch(r"/owner/(?:[?]days=(7|14|30|90))?", self.path)
+
     def do_GET(self):
+        if self.is_owner_page():
+            return self.owner()
         if self.authorized():
             super().do_GET()
 
     def do_POST(self):
+        if self.is_owner_page():
+            return self.owner()
         if not self.authorized():
             return
-        if self.path not in ("/", "/export", "/check", "/audit") and self.path not in self.services:
+        if self.path not in ("/", "/monthly", "/export", "/check", "/audit") and self.path not in self.services:
             return self.send_error(403)
         super().do_POST()
 

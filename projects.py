@@ -47,3 +47,20 @@ class Project:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?,?,?)",
                        (*self.key, version, kind, json.dumps(value, ensure_ascii=False)))
+
+    def claim(self, kind, expected):
+        """Atomically consume the current approval once."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            changed = db.execute("""UPDATE artifacts SET payload='null'
+                WHERE account=? AND project=? AND version='current' AND kind=? AND payload=?""",
+                (*self.key, kind, json.dumps(expected, ensure_ascii=False)))
+            if changed.rowcount != 1:
+                raise ValueError("Подтверждение устарело")
+
+    def reserve(self, version):
+        """Keep the reservation on uncertain writes, including timeouts."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            changed = db.execute("INSERT OR IGNORE INTO artifacts VALUES(?,?,?,?,?)",
+                                 (*self.key, version, "reserved", "true"))
+            if changed.rowcount != 1:
+                raise ValueError("Повтор заблокирован. Сверьте результат в кабинете.")

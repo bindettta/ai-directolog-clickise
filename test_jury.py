@@ -45,7 +45,7 @@ class JuryTest(unittest.TestCase):
                 self.assertNotIn(b"private", page)
                 self.assertNotIn(b"/suggest", page)
                 self.assertEqual(request("/?account=private")[0], 400)
-                for path in ("/verify", "/suggest", "/landing", "/pagespeed", "/demand"):
+                for path in ("/empty", "/performance", "/verify", "/suggest", "/landing", "/pagespeed", "/demand"):
                     self.assertEqual(request(path, "x=y")[0], 403)
                 body = urlencode(dict(zip(FIELDS, ("стоматология", "https://example.test",
                     "Новороссийск", "заявки", "100000 ₽", "форма"))))
@@ -56,6 +56,13 @@ class JuryTest(unittest.TestCase):
                     self.assertIn(phrase.encode(), page)
                 self.assertIn("стоматология".encode(), request("/")[1])
                 self.assertTrue(request("/export", body)[1].startswith(b"{"))
+                exported = json.loads(request("/export", body + "&share=60&region=970&rsya_terms=bike%0ABike&rsya_interests=sport")[1])
+                search = exported["Структура кампаний"]["Кампании"][0]
+                self.assertTrue(search["Пакет Поиска для проверки"][0]["TextAds"])
+                network = exported["Структура кампаний"]["Кампании"][1]["Пакет РСЯ для проверки"]
+                self.assertEqual([x["Условия"] for x in network], [["bike"], ["sport"]])
+                self.assertIn("rsya_", network[0]["Ссылка"])
+                self.assertEqual(request("/empty", "mode=search")[0], 403)
                 self.assertEqual(os.listdir(folder), [])
                 server.public_host = "jury.example.test"
                 headers = dict(host=server.public_host, origin="https://jury.example.test")

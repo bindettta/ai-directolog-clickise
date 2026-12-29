@@ -2,10 +2,14 @@
 """Dependency-free first MVP: brief -> readiness audit -> draft plan."""
 import json
 import re
+import direct_review
+import performance
+import monthly
 import rsya_frames
 import pagespeed
 import xlsx_audit
-from campaign_plan import assemble
+from campaign_plan import assemble, network_review
+from integrations.yandex_direct import search_plan
 import preflight
 import projects
 from ad_fields import extensions, coverage
@@ -78,7 +82,14 @@ def preview(draft):
     structure = ""
     for card in draft["Структура кампаний"]["Кампании"]:
         structure += f'<h4>{esc(card["Канал"])} · {card["На неделю"]} ₽ в неделю</h4>'
+        if "Пробная сборка" in card:
+            structure += f'<p>Пробная сборка Поиска · {esc(card["Пробная сборка"])}</p>'
         for group in card.get("Группы", []):
+            candidate = group.get("Выбранное объявление ИИ на проверку")
+            if candidate:
+                structure += (f'<p><b>Выбранное объявление ИИ · {esc(group["Название"])}</b>'
+                              f'<br>Совпала фраза «{esc(candidate["Запрос"])}»'
+                              f'<br>{esc(candidate["Заголовок"])} — {esc(candidate["Текст"])}</p>')
             structure += (f'<details><summary>{esc(group["Название"])} · фраз {len(group["Фразы"])} · '
                           f'вариантов объявлений {len(group["Варианты"])}</summary>'
                           f'<p>{esc(", ".join(group["Фразы"]))}</p>'
@@ -93,6 +104,10 @@ def preview(draft):
         for group in card.get("Группы РСЯ", []):
             structure += (f'<p><b>{esc(group["Название"])}</b> · '
                           f'{esc(", ".join(group["Условия"]) or "Нужно заполнить")}</p>')
+        for packet in card.get("Пакет РСЯ для проверки", []):
+            structure += (f'<details><summary>{esc(packet["Название"])} · регион {packet["Регион"]}</summary>'
+                          f'<p>{esc(packet["Задание"]["Сюжет"])}</p><p>{esc(packet["Проверка"])}</p>'
+                          f'<p>{esc(packet["Ссылка"])}</p></details>')
         if "Задания" in card:
             structure += f'<p>Заданий на креативы — {len(card["Задания"])}</p>'
     qa = draft["Контроль семантики"]
@@ -179,6 +194,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <label>Проект<input name="project" maxlength="60" required value="{esc(project)}"></label>
 <button>Открыть проект</button></form>
 <p>Открыто: <strong>{esc(account)} / {esc(project)}</strong>. При переключении сначала сохраните изменения. Используйте обезличенные данные. Материалы хранятся локально.</p>
+{"" if jury else performance.form(account)}
 <form id="campaign" method="post" action="/">
 <input type="hidden" name="account" value="{esc(account)}"><input type="hidden" name="project" value="{esc(project)}">
 
@@ -187,7 +203,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 {CONTROLS}{controls}<br><button formnovalidate>Проверить бриф</button>
 <button>Собрать черновик</button><button formaction="/export">Скачать локальный черновик JSON</button>
 {external}</form><p><a href="/rsya-frames" target="_blank" rel="noopener">РСЯ · Подготовить фото в четырёх форматах</a></p>{result}
-<hr><h2>Проверка одного теста</h2><p>Введите данные за один период. Рекомендации не меняют кабинет.</p>
+{monthly.FORM}<hr><h2>Проверка одного теста</h2><p>Введите данные за один период. Рекомендации не меняют кабинет.</p>
 <form method="post" action="/check"><div class="grid">
 <label>Расход, ₽<input type="number" min="0" name="spend" required></label>
 <label>Целевой CPA, ₽<input type="number" min="1" name="cpa" required></label>
@@ -244,7 +260,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(render(Brief(**{k: fields.get(k, "") for k in FIELDS}), extra=fields, jury=self.jury, services=self.services))
 
     def do_POST(self):  # noqa: N802
-        if self.path not in ("/", "/audit", "/audit-ai", "/verify", "/export", "/check", "/suggest", "/demand", "/pagespeed", "/landing"):
+        if self.path not in ("/", "/empty", "/monthly", "/performance", "/audit", "/audit-ai", "/verify", "/export", "/check", "/suggest", "/demand", "/pagespeed", "/landing"):
             return self.send_error(404)
         if (self.jury or self.path != "/check") and not self.valid_origin(post=True):
             return self.send_error(403)
@@ -259,10 +275,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(result, status)
             if not 0 < length <= 32768:
                 return self.send_error(413)
-            data = parse_qs(self.rfile.read(length).decode(), max_num_fields=24)
+            data = parse_qs(self.rfile.read(length).decode(), max_num_fields=48)
             values = {k: v[0].strip() for k, v in data.items()}
             if any(len(v) > 4000 or len(v.splitlines()) > 100 for v in values.values()):
                 return self.send_error(413)
+            if self.path == "/empty":
+                if self.jury:
+                    return self.send_error(403)
+                try:
+                    note = direct_review.submit(values)
+                except (KeyError, ValueError, RuntimeError, OSError, TypeError, IndexError):
+                    return self.reply("Проверьте подтверждение и состояние кабинета перед повтором.".encode(), 409)
+                return self.reply(('<meta charset="utf-8">'+esc(note)).encode())
+            if self.path == "/monthly":
+                return self.reply(*monthly.page(values))
+            if self.path == "/performance":
+                if self.jury:
+                    return self.send_error(403)
+                try:
+                    return self.reply(performance.page(values))
+                except (ValueError, KeyError, TypeError, RuntimeError, OSError, ArithmeticError):
+                    return self.reply("Отчёт недоступен. Проверьте доступ, привязку счётчика и период.".encode(), 502)
             if self.path == "/check":
                 numbers = [int(values[k]) for k in ("spend", "cpa", "leads")]
                 if any(abs(n) > 10**12 for n in numbers):
@@ -306,6 +339,7 @@ class Handler(BaseHTTPRequestHandler):
             version = draft["Версия брифа"]
             draft["Кабинет Директа"] = account
             draft["Проект"] = project
+            store.put("current", "empty_ticket", None)
             store.put("current", "brief", {**source, **local, "region": region})
             demand_id = revision([account, project, brief.niche, brief.geography, region])
             try:
@@ -362,6 +396,13 @@ class Handler(BaseHTTPRequestHandler):
             preflight.prepare(draft, source, dict(local, region=region), site,
                               report if report.get("Версия") == version else {})
             layout = draft["Структура кампаний"] = assemble(draft)
+            search_plan.preview(layout, source, region)
+            for card in layout["Кампании"]:
+                if card["Канал"] == "РСЯ":
+                    try:
+                        card["Пакет РСЯ для проверки"] = network_review(card, source["website"], region)
+                    except ValueError as exc:
+                        layout["Проверить"].append(str(exc))
             draft["Перед запуском"]["Открытые вопросы"].extend(layout["Проверить"])
             draft["Перед запуском"]["Версия материалов"] = revision([draft["Перед запуском"]["Версия материалов"], layout])
             if self.path == "/export":
@@ -371,6 +412,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return self.wfile.write(json.dumps(draft, ensure_ascii=False, indent=2).encode())
             result = preview(draft)
+            if not self.jury:
+                result += direct_review.form(store, draft)
             notice = draft.get("Ошибка сервиса") or draft.get("Сервис")
             if notice:
                 result = f'<p role="status">{esc(notice)}</p>' + result

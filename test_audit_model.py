@@ -18,7 +18,7 @@ class ModelTest(unittest.TestCase):
         xlsx_audit.render("private-brand", book)
         post.assert_not_called()
         post.return_value = {"choices":[{"finish_reason":"stop","message":{"content":"<script>test</script>"}}]}
-        page = xlsx_audit.render("private-brand", book, ai=True)
+        page = xlsx_audit.render("private-brand", book, checked=True, ai=True)
         self.assertIn(b"&lt;script&gt;", page)
         payload = str(post.call_args.args[2])
         for token in ("private", "987654"):
@@ -27,11 +27,11 @@ class ModelTest(unittest.TestCase):
 
     @patch("audit_model.JsonHttpClient.post", side_effect=RuntimeError("secret-error"))
     def test_failure(self, post):
-        page = xlsx_audit.render("demo", test_xlsx_audit.Audit().book(self.rows), ai=True)
+        page = xlsx_audit.render("demo", test_xlsx_audit.Audit().book(self.rows), checked=True, ai=True)
         self.assertIn(b"CPA 25.00", page)
         self.assertNotIn(b"secret-error", page)
         self.rows.append(["site","123","1","1","0","Сети","Фраза"])
-        xlsx_audit.render("demo", test_xlsx_audit.Audit().book(self.rows), ai=True)
+        xlsx_audit.render("demo", test_xlsx_audit.Audit().book(self.rows), checked=True, ai=True)
         post.assert_called_once()
         self.assertNotIn("audit-ai", xlsx_audit.form(False))
 
@@ -39,7 +39,7 @@ class ModelTest(unittest.TestCase):
     @patch("audit_model.JsonHttpClient.post")
     def test_strategy_route(self, post):
         post.return_value = {"choices":[{"finish_reason":"stop","message":{"content":"OK"}}]}
-        xlsx_audit.render("demo", test_xlsx_audit.Audit().book(self.rows), ai=True)
+        xlsx_audit.render("demo", test_xlsx_audit.Audit().book(self.rows), checked=True, ai=True)
         self.assertEqual(post.call_args.args[2]["model"], "strategy")
 
     def test_initial_e(self):

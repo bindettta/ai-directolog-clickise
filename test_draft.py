@@ -43,6 +43,18 @@ class DraftTests(unittest.TestCase):
         self.data = dict(niche="ремонт", geography="Казань", goal="заявки",
                          budget="10 000 ₽", website="https://example.org", lead_definition="звонок")
 
+    def test_complete_form(self):
+        fields = dict(self.data, account="demo", project="Тест", share="60", counter="1",
+                      cpa="1200", confirmed="да", hours="24/7", objective="2", region="1",
+                      phrases="ремонт", exclusions="работа", benefit="Опыт", links="Сайт",
+                      callouts="Помощь", rsya_sites="example.org", rsya_terms="ремонт",
+                      rsya_interests="Дом", segment_history="нет", approved_limits="А | Б",
+                      candidate_limits="В | Г", choice_id="v", choice="1")
+        self.assertGreater(len(fields), 24)
+        status, body = self.post("/export", **fields)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(json.loads(body)["Структура кампаний"]["Кампании"]), 2)
+
     def test_three_examples(self):
         for niche in ("ремонт квартир", "доставка цветов", "курсы английского"):
             self.data["niche"] = niche

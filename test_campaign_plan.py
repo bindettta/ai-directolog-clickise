@@ -25,3 +25,20 @@ class LayoutTest(unittest.TestCase):
         self.assertIn("Максимум конверсий", search_strategy(20000, data))
         self.assertIn("Максимум кликов", search_strategy(20000, dict(data, confirmed="")))
         self.assertIn("Уточнить", search_strategy(20000, dict(data, cpa="0")))
+
+    def test_selected_candidate(self):
+        ad = {"Запрос": "  ЦЕНА   ремонта ", "Заголовок": "Ремонт", "Текст": "Оставьте заявку"}
+        sources = [{"Сегмент": "Цена", "Фразы": ["цена ремонта"]}]
+        draft = {"Настройки для согласования": {"Бюджет на неделю, ₽": {"Поиск": 4000}},
+                 "Сегменты по намерению · гипотезы": sources,
+                 "Варианты объявлений": [], "Выбранное объявление": ad}
+        key = "Выбранное объявление ИИ на проверку"
+        group = assemble(draft)["Кампании"][0]["Группы"][0]
+        self.assertEqual(group[key], ad)
+        self.assertEqual(group["Варианты"], [])
+        sources.append({"Сегмент": "Заказ", "Фразы": ["цена ремонта"]})
+        for query in ("цена ремонта", "ремонт", "", "!цена ремонта"):
+            ad["Запрос"] = query
+            plan = assemble(draft)
+            self.assertFalse(any(key in g for g in plan["Кампании"][0]["Группы"]))
+            self.assertFalse(plan["Отправлено"])
