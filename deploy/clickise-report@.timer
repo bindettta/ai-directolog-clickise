@@ -1,0 +1,8 @@
+[Unit]
+Description=Clickise report schedule %i
+[Timer]
+OnCalendar=*-*-* 09:00:00 Europe/Moscow
+OnCalendar=*-*-* 09:15:00 Europe/Moscow
+Persistent=true
+[Install]
+WantedBy=timers.target

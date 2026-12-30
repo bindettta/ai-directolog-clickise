@@ -60,6 +60,18 @@ class JuryHandler(Handler):
             self.send_header("WWW-Authenticate", 'Basic realm="Owner"')
             self.end_headers()
             return
+        if self.path == "/owner/telegram":
+            import telegram_wizard
+            return telegram_wizard.handle(self)
+        if self.path == "/owner/history":
+            import owner_history
+            return owner_history.handle(self)
+        if self.path == "/owner/insights":
+            if self.command == "POST":
+                import owner_insights
+                return owner_insights.handle(self, folder)
+            import insights
+            return self.reply(insights.page(owner=True))
         from integrations.yandex_direct.client import YandexDirectClient
         import owner_dashboard
         days = int(self.path.partition("=")[2] or 30)
@@ -75,7 +87,7 @@ class JuryHandler(Handler):
         self.reply(owner_dashboard.render(login, token, rows, days, self.command == "POST"))
 
     def is_owner_page(self):
-        return re.fullmatch(r"/owner/(?:[?]days=(7|14|30|90))?", self.path)
+        return self.path in ("/owner/telegram", "/owner/history", "/owner/insights") or re.fullmatch(r"/owner/(?:[?]days=(7|14|30|90))?", self.path)
 
     def do_GET(self):
         if self.is_owner_page():

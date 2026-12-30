@@ -1,0 +1,135 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Отчёты и отзывы · AI-директолог</title>
+<style>
+body{font:16px/1.5 system-ui;color:#162946;background:#f2f6fa;max-width:880px;margin:24px auto;padding:0 16px}
+a{color:#1754a1}nav{display:flex;gap:14px;flex-wrap:wrap;margin:20px 0}
+section,article{background:white;border-radius:16px;padding:20px;margin:14px 0;overflow-wrap:anywhere}
+article{background:#edf5ff}label{display:block;margin:10px 0;font-weight:600}
+input,textarea,select,button{box-sizing:border-box;font:inherit;border:1px solid #aac0d5;border-radius:8px;padding:9px;width:100%}
+button{color:white;background:#1656a1;cursor:pointer;width:auto}textarea{min-height:84px}summary{cursor:pointer}h2{margin-top:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px}
+pre{white-space:pre-wrap;font:inherit;overflow-wrap:anywhere}#out{min-height:370px}
+</style>
+<a href="/">← AI-директолог</a>
+<nav><a href="#report">Отчёт собственнику</a><a href="#reviews">Анализ отзывов</a></nav>
+<p>Данные обрабатываются в этой вкладке. При закрытии они исчезнут. Удалите персональные данные перед вставкой.</p>
+<section id="report"><h2>Отчёт собственнику</h2>
+<p>Заполнен учебный пример. Перед копированием замените цифры и добавьте ссылку на статистику.</p>
+<button id="empty">Очистить выбранный период</button><form id="builder"><div class="grid">
+<label>Период<select id="period"><option>Неделя</option><option>Месяц</option></select></label>
+<label>Проект<input id="project" required value="Кухни на заказ"></label>
+<label>Даты<input id="dates" required></label></div>
+<p>Расход и бюджет в рублях. Пустое поле означает, что данных пока нет.</p>
+<div id="fields" class="grid"></div>
+<label>Разбивка по каналам<textarea id="channels"></textarea></label>
+<label>Динамика и выполненные работы<textarea id="work"></textarea></label>
+<label>Гипотезы и результаты тестов<textarea id="tests"></textarea></label>
+<label>Следующие шаги и сроки<textarea id="plans"></textarea></label>
+<label>Статистика проекта<input id="link" type="url" pattern="https://.+" placeholder="https://…"></label>
+<button>Подготовить сообщение</button></form>
+<label>Сообщение для Telegram<textarea id="out"></textarea></label>
+<button id="copy">Скопировать сообщение</button><p role="status" id="status"></p></section>
+<section id="reviews"><h2>От отзывов к объявлениям</h2>
+<label>Источник<select id="source"><option>Пример Влада · 4 клиники</option><option>Свои отзывы</option></select></label>
+<div id="custom" hidden><label>Продукт или услуга<input id="product" maxlength="60"></label>
+<label>Каждая строка — компания | оценка от 1 до 5 | отзыв<textarea id="raw" maxlength="200000" placeholder="Мастерская | 2 | Итоговая цена выросла"></textarea></label>
+<p>Предварительная разметка по словам и оценке. 4–5 — позитив, 1–2 — негатив, 3 — только в общем числе. Проверьте смешанные оценки вручную.</p>
+<button id="run">Разобрать отзывы</button></div>
+<div id="analysis"><label>Компания для анализа<select id="company"></select></label>
+<p id="info"></p><div id="topics"></div><div id="ideas"></div></div></section>
+<script>
+const $=id=>document.getElementById(id), demo=__DATA__;
+const labels=['Расход','Бюджет','Заявки','Квалифицированные','Продажи','Прошлый расход','Прошлые продажи'];
+labels.forEach((s,i)=>$('fields').insertAdjacentHTML('beforeend','<label>'+s+'<input type="number" min="0" max="999999999999" step="'+([0,1,5].includes(i)?'0.01':'1')+'" id="n'+i+'" '+(i===0?'required':'')+'></label>'));
+const drafts={}, ids=['project','dates',...labels.map((_,i)=>'n'+i),'channels','work','tests','plans','link'];
+let active=0;
+function load(i){
+ active=i;
+ const values=drafts[i]||['Кухни на заказ',...(i?['Декабрь',192000,200000,240,120,48,192000,40,'Поиск — 30 продаж по 3 600 ₽. РСЯ — 18 по 4 667 ₽.','После исключения восьми площадок цена заявки снизилась с 1 180 до 1 060 ₽. Вклад других изменений не отделили.','Баннер с кухней дал продажу по 3 800 ₽, с чертежом — по 5 200 ₽. Результаты теста формы ещё ждём.','В первые две недели января проверим спрос и итоги теста формы.']:['1–7 декабря',48000,50000,60,30,12,'','','','В РСЯ заявка подорожала на 18%. 7 декабря исключили восемь площадок без целевых обращений.','Проверяем спрос на замер в новостройках. Ждём итогов обработки.','К 14 декабря сравним стоимость заявки и записи на замер.']),''];
+ ids.forEach((id,j)=>$(id).value=values[j]);generate()
+}
+const rub=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
+function generate(){
+ const [cost,budget,leads,qual,sales,prev,count]=labels.map((_,i)=>$('n'+i).value===''?null:Number($('n'+i).value));
+ $('status').textContent='';$('out').value='';
+ if(cost===null||qual!==null&&leads!==null&&qual>leads){$('status').textContent='Проверьте расход и количество квалифицированных заявок.';return}
+ const lines=[$('project').value+' · '+$('period').value+' · '+$('dates').value,'Расход — '+rub(cost)+(budget===null?'':' из '+rub(budget))];
+ [leads,qual,sales].forEach((n,j)=>lines.push(labels[j+2]+' — '+(n===null?'нет данных':n+(n?' по '+rub(cost/n):''))));
+ if(count!==null&&prev!==null){
+ lines.push('За прошлый период — '+count+' продаж'+(count?' по '+rub(prev/count):'')+'. Расход — '+rub(prev));
+ if(sales!==null)lines.push('Изменение числа продаж — '+(sales>count?'+':'')+(sales-count));
+ }
+ ['channels','work','tests','plans','link'].forEach((id,j)=>{if($(id).value.trim())lines.push('\n'+['Каналы','Что изменилось','Тесты','Следующие шаги','Статистика'][j]+'\n'+$(id).value.trim())});
+ $('out').value=lines.join('\n')
+}
+$('period').onchange=()=>{drafts[active]=ids.map(id=>$(id).value);load($('period').selectedIndex)};
+$('builder').oninput=()=>{$('out').value='';$('status').textContent='Сформируйте сообщение заново.'};
+$('builder').onsubmit=e=>{e.preventDefault();generate()};
+$('copy').onclick=async()=>{if(!$('out').value)return;try{await navigator.clipboard.writeText($('out').value);$('status').textContent='Скопировано'}catch{$('out').select();$('status').textContent='Скопируйте выделенный текст вручную'}};
+$('empty').onclick=()=>{ids.forEach(id=>$(id).value='');$('out').value='';$('status').textContent='';$('project').focus()};
+load(0);
+const rules=[
+ ['Цена и доплаты',/цен|стоим|доплат|дорог|расч[её]т|бюджет/i,'Как формируется цена','Уточните состав работ и возможные доплаты до заказа.','смету и возможные доплаты'],
+ ['Сроки и ожидание',/срок|ждал|ждать|ожидан|быстр|вовремя|опозд/i,'Когда будет готово','Обсудите сроки и этапы до заказа.','сроки и доступность записи'],
+ ['Объяснения и забота',/объясн|понятн|внимат|забот|вежлив|груб/i,'Как всё проходит','Задайте вопросы о процессе и сравните варианты.','порядок консультации'],
+ ['Качество работы',/качеств|результат|передел|мастер|профессионал/i,'Как оценить качество','Уточните, как проверяют результат.','процедуру проверки результата'],
+ ['Выбор без давления',/навяз|давлен|выбор|вариант/i,'Как выбрать подходящий вариант','Обсудите варианты и примите решение в своём темпе.','условия и варианты выбора']
+];
+let model=demo;
+function put(parent,tag,value){let el=document.createElement(tag);el.textContent=value;parent.append(el);return el}
+function init(data){
+ model=data;$('analysis').hidden=false;$('company').replaceChildren();
+ data.names.forEach(name=>put($('company'),'option',name));draw()
+}
+function draw(){
+ const m=model,i=$('company').selectedIndex,topics=$('topics'),ideas=$('ideas');
+ topics.replaceChildren();ideas.replaceChildren();
+ $('info').textContent=m.names.map((n,j)=>n+' · '+m.sizes[j]+' отзывов'+(m.dates?' · '+m.dates[j]:'')).join('\n')+'\nПериоды могут различаться. Один отзыв может затрагивать несколько тем.';
+ $('info').style.whiteSpace='pre-line';
+ const pct=(n,total)=>(100*n/total).toFixed(1)+'%';
+ for(let sign=0;sign<2;sign++){
+ put(topics,'h3',sign?'Негатив':'Позитив');
+ let list=m.data.slice(sign?m.split:0,sign?m.data.length:m.split).filter(x=>x[1].some(v=>v[0])).sort((a,b)=>b[1][i][0]-a[1][i][0]);
+ if(!list.length)put(topics,'p','Совпадений нет');
+ for(let [title,values] of list){
+ const [n,quotes]=values[i],d=put(topics,'details','');
+ put(d,'summary',title+' · '+n+' из '+m.sizes[i]+' · '+pct(n,m.sizes[i]));
+ values.forEach(([count,q],j)=>{put(d,'b',m.names[j]+' · '+count+' из '+m.sizes[j]+' · '+pct(count,m.sizes[j]));q.forEach(s=>put(d,'blockquote',s))});
+ if(m===demo||!n)continue;
+ const [, ,angle,body,check]=rules.find(r=>r[0]===title),a=put(ideas,'article','');
+ put(a,'h3',title+' · '+(sign?'снять опасение':'подчеркнуть преимущество'));
+ put(a,'p',m.names[i]+' · '+n+' из '+m.sizes[i]+' · «'+quotes[0]+'»');
+ put(a,'p','Поиск · '+m.product+' — '+angle.toLowerCase()+'? '+body);
+ put(a,'p','РСЯ · '+angle+'? '+m.product+'. '+body);
+ put(a,'p','Визуал · '+angle+'? Покажите '+check+' на реальном примере.');
+ put(a,'strong','До запуска согласуйте '+check+'.')
+ }
+ }
+ if(m===demo){
+ put(ideas,'h3',m.heading);put(ideas,'p',m.note);
+ if(i!==0){put(ideas,'p','В примере объявления есть только для первой клиники.');return}
+ for(let [name,rows] of [['Поиск',m.search],['РСЯ',m.rsya]]){
+ put(ideas,'h3',name+' · '+rows.length);
+ rows.forEach(([topic,...lines])=>{let a=put(ideas,'article','');put(a,'b',topic);lines.forEach(s=>put(a,'p',s))})
+ }
+ }else if(!ideas.childNodes.length)put(ideas,'p','Нет оснований для гипотез по выбранной компании.')
+}
+$('company').onchange=draw;
+$('source').onchange=()=>{let own=$('source').selectedIndex;$('custom').hidden=!own;$('analysis').hidden=!!own;if(!own)init(demo)};
+$('custom').oninput=e=>{if(e.target.id!=='brief')$('analysis').hidden=true};
+$('run').onclick=()=>{
+ const rows=$('raw').value.trim().split(/\r?\n/).map(s=>s.split('|').map(v=>v.trim()));
+ const names=[...new Set(rows.map(r=>r[0]))],product=$('product').value.trim();
+ if(!product||names.length>20||rows.length>2000||rows.some(r=>r.length!==3||!r[0]||!r[2]||! /^[1-5]$/.test(r[1]))){
+ $('analysis').hidden=true;alert('Укажите продукт и до 2000 строк по образцу, максимум 20 компаний.');return}
+ const sizes=names.map(n=>rows.filter(r=>r[0]===n).length);
+ const data=[true,false].flatMap(pos=>rules.map(([title,re])=>[title,names.map(name=>{
+ const matches=rows.filter(([company,score,q])=>company===name&&(pos?score>3:score<3)&&re.test(q));
+ return [matches.length,matches.slice(0,3).map(r=>r[2])]
+ })]));
+ init({names,sizes,data,product,split:rules.length})
+};
+init(demo);
+function show(){const reviews=location.hash==='#reviews';$('report').hidden=reviews;$('reviews').hidden=!reviews}
+onhashchange=show;show();
+</script></html>

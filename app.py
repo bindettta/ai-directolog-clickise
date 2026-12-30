@@ -5,6 +5,7 @@ import re
 import direct_review
 import performance
 import monthly
+import insights
 import rsya_frames
 import pagespeed
 import xlsx_audit
@@ -74,6 +75,19 @@ def esc(value: str) -> str:
             .replace('"', "&quot;").replace("'", "&#x27;"))
 
 
+def semantic_review(qa):
+    overlaps = qa.get("Пересечения групп", [])
+    overlap_html = ""
+    if overlaps:
+        overlap_html = ("<details><summary>Пересечения групп · до 30 примеров</summary>"
+                        "<p>Сверьте объявления и страницы. Перед исключением уточнения из общей группы "
+                        "проверьте, что целевой запрос остаётся в другой группе.</p><ul>"
+                        + "".join(f"<li>{esc(pair)}</li>" for pair in overlaps) + "</ul></details>")
+    review_rows = "".join(f'<li>{esc(row["Фраза"])} · {esc(row["Тип спроса"])} · {esc(row.get("Готовность к покупке", "Уточнить"))} · {esc(row["Статус"])} · {esc(row["Причина"])} {esc(", ".join(row.get("Пересечения", [])))}</li>'
+                          for row in qa["Разбор"] if row["Статус"] != "В плане")
+    return f"<ul>{review_rows}</ul>{overlap_html}"
+
+
 def preview(draft):
     settings = draft["Настройки для согласования"]
     checks = draft["Перед запуском"]
@@ -111,8 +125,6 @@ def preview(draft):
         if "Задания" in card:
             structure += f'<p>Заданий на креативы — {len(card["Задания"])}</p>'
     qa = draft["Контроль семантики"]
-    review_rows = "".join(f'<li>{esc(row["Фраза"])} · {esc(row["Тип спроса"])} · {esc(row["Статус"])} · {esc(row["Причина"])}</li>'
-                          for row in qa["Разбор"] if row["Статус"] != "В плане")
     ads = list(draft["Варианты объявлений"])
     if draft.get("Выбранное объявление"):
         ads.insert(0, draft["Выбранное объявление"])
@@ -136,7 +148,8 @@ def preview(draft):
             f'<h3>Структура кампаний</h3>{structure or "Бюджет пока не распределён."}'
             f'<h3>Контроль семантики</h3><p>В плане {qa["В плане"]} из {qa["Всего"]} · '
             f'Проверить {qa["Проверить"]} · Конфликты {qa["Конфликт"]} · Повторы {qa["Повтор"]}</p>'
-            f'<ul>{review_rows}</ul>'
+            '<p>Готовность к покупке — гипотеза. При небольшом бюджете сначала проверьте горячий спрос. Для каждой группы сверьте объявление и посадочную страницу.</p>'
+            f'{semantic_review(qa)}'
             f'<h3>Что проверить ({len(issues)})</h3><ul>{items}</ul>'
             f'<h3>Объявления · {esc(draft["Источник фраз"])}</h3>'
             f'<div class="grid">{cards or "Нет подходящих вариантов"}</div>'
@@ -189,6 +202,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AI-директолог</title>
 <style>.result{{overflow-wrap:anywhere}}article{{background:white;padding:16px;border-radius:10px}}article h3{{color:#174c95;margin:6px 0}}.result summary{{cursor:pointer;padding:16px 0}}body{{font:16px system-ui;max-width:820px;margin:40px auto;padding:0 20px;background:#f7f7f5}}main{{background:#fff;padding:28px;border:1px solid #ddd;border-radius:14px}}h1{{margin-top:0}}.grid{{display:grid;grid-template-columns:1fr 1fr;gap:14px}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}.grid>*{{min-width:0}}label{{display:flex;flex-direction:column;gap:6px;margin-top:14px;font-weight:600}}input,textarea{{font:inherit;padding:10px;border:1px solid #bbb;border-radius:8px}}textarea{{min-height:70px}}button{{margin-top:18px;padding:11px 18px;background:#1f6feb;color:#fff;border:0;border-radius:8px;font-weight:700}}.result{{margin-top:24px;padding:18px;background:#eef4ff;border-radius:10px}}@media(max-width:650px){{.grid{{display:block}}}}</style>
 <main><h1>AI-директолог</h1><p>Локальный черновик • Без запуска рекламы</p>
+<p><a href="/insights#report" target="_blank" rel="noopener">Отчёт собственнику</a> · <a href="/insights#reviews" target="_blank" rel="noopener">Анализ отзывов</a></p>
 {xlsx_audit.form(not jury)}
 <form method="get" action="/"><label>Кабинет Директа · demo работает без доступа<select name="account">{choices}</select></label>
 <label>Проект<input name="project" maxlength="60" required value="{esc(project)}"></label>
@@ -247,6 +261,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         if not self.valid_origin():
             return self.send_error(403)
+        if self.path == "/insights":
+            return self.reply(insights.page())
         if self.path == "/rsya-frames":
             return self.reply(rsya_frames.PAGE.encode())
         if self.path.split("?")[0] != "/":

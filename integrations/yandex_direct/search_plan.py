@@ -1,5 +1,6 @@
 """Offline search transfer rehearsal. No credentials or network transport."""
 import re
+import negative_checks as checks
 from urllib.parse import urlsplit, parse_qsl
 
 
@@ -12,7 +13,9 @@ def prepare(card, website, region, exclusions):
     groups = []
     seen = set()
     negatives = list(dict.fromkeys(t.strip() for t in exclusions.splitlines() if t.strip()))
-    negative_keys = {" ".join(word.lstrip("-").casefold().split()) for word in negatives}
+    rules = checks.masks(negatives)
+    if len(rules) != len(negatives):
+        raise ValueError("Проверьте минус-фразы без слов.")
     for group in card["Группы"]:
         terms = group["Фразы"]
         if not terms or not group["Варианты"]:
@@ -21,8 +24,9 @@ def prepare(card, website, region, exclusions):
             key = " ".join(term.casefold().split())
             if not key or key in seen:
                 raise ValueError("Проверьте пустые или повторяющиеся фразы.")
-            if key in negative_keys:
-                raise ValueError(f"Фраза «{term}» совпадает с минус-фразой. Сверьте исключения.")
+            hits = checks.intersections(term, rules)
+            if hits:
+                raise ValueError(f"Фраза «{term}» пересекается с минус-фразой «{hits[0]}». Сверьте слова и операторы.")
             seen.add(key)
         info = {"Name": group["Название"], "RegionIds": [int(region)]}
         if negatives:

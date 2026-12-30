@@ -23,7 +23,7 @@ a[aria-current],button{background:#39244b;color:white}pre{white-space:pre-wrap;f
 PROMPT = """Разбери статистику нескольких кампаний Директа за полные дни.
 Для двух приоритетных проверок укажи номер строки, наблюдение с цифрами и действие.
 Канал, валюта и цели неизвестны. Не придумывай заявки, нормативы или окупаемость.
-Не советуй отключение и изменение бюджета. На русском до 130 слов."""
+Если есть отметка журнала, учти её как прошлое наблюдение, не доказательство причины. При риске отката сначала запроси проверку результата. Не советуй отключение и изменение бюджета. На русском до 130 слов."""
 
 
 def metrics(values):
@@ -39,7 +39,7 @@ def analysis(data, days, requested):
         return 'ИИ пока не подключён к кабинету.'
     if not requested:
         return ('<form method="post"><button>Получить рекомендации ИИ</button></form>'
-                '<small>Модели передаются период, номера строк, показы, клики и расходы без названий и ID.</small>')
+                '<small>Модели передаются период, номера строк, показы, клики и расходы и статус последней проверки из журнала без текстов, названий и ID.</small>')
     try:
         answer = audit_model.complete(PROMPT, dict(дней=days, кампании=data))
         return '<pre>' + escape(answer) + '</pre>'
@@ -56,6 +56,7 @@ def render(login, token, rows, days, requested=False):
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Директ · Кампании</title><style>{STYLE}</style>
     <header><strong>AI-директолог / {escape(login)}</strong>Только чтение</header>
+    <nav><a href="/owner/history">Журнал решений</a> · <a href="/owner/insights#report">Отчёт собственнику</a> · <a href="/owner/insights#reviews">Отзывы и объявления</a></nav>
     <h1>Кампании · {len(rows)}</h1><nav>{links} {start:%d.%m.%Y} — {end:%d.%m.%Y} МСК</nav>"""
     try:
         stats = performance.campaign_stats(login, str(start), str(end), token)
@@ -79,6 +80,8 @@ def render(login, token, rows, days, requested=False):
             message += (f' На «{escape(campaigns[top]["Name"])}» приходится '
                         f'{100*stats[top][2]/totals[2]:.1f}% расхода. Начните проверку с заявок по этой кампании.')
     html += f'<aside>{message}</aside>'
+    from owner_history import signals
+    history = signals(login)
     body, data = [], []
     for number,cid in enumerate(sorted(campaigns,key=lambda k:stats.get(k,(0,0,-1))[2],reverse=True),1):
         row = campaigns[cid]
@@ -88,6 +91,9 @@ def render(login, token, rows, days, requested=False):
         if cid in stats:
             views, clicks, cost = stats[cid]
             data.append(dict(строка=number, показы=views, клики=clicks, расход=str(cost)))
+            if cid in history:
+                data[-1]['журнал'] = history[cid]
+                html += f'<small>Строка {number} · журнал Директа · {escape(history[cid])}</small>'
     if data:
         html += analysis(data[:30],days,requested)
         if len(data)>30:

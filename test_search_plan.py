@@ -10,6 +10,14 @@ class SearchTest(unittest.TestCase):
                                for x in ["Цена", "Заказ"]]}
         self.groups = prepare(self.card, "https://example.test/?a=b#form", "970", "бесплатно")
 
+    def test_partial_match(self):
+        self.card["Группы"][0]["Фразы"] = ["монтаж гидрофильтра цена"]
+        for negative in ["МОНТАЖ", "цена монтаж", "!монтаж", "[]"]:
+            with self.subTest(negative=negative), self.assertRaisesRegex(ValueError, "минус"):
+                prepare(self.card, "https://example.test", "1", negative)
+        clean = prepare(self.card, "https://example.test", "1", "монтаж своими руками")
+        self.assertEqual(clean[0]["AdGroup"]["NegativeKeywords"]["Items"], ["монтаж своими руками"])
+
     def test_links(self):
         add = Mock(return_value=[{"Id": 10}, {"Id": 20}])
         rehearse(self.groups, 99, add)
@@ -43,3 +51,4 @@ class ReviewTest(unittest.TestCase):
         packet, = prepare(card, "https://example.test", "1", "")
         self.assertEqual(len(packet["TextAds"]), 1)
         self.assertEqual(packet["Кандидат на согласование вне пробной отправки"]["Title"], "C")
+

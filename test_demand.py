@@ -11,7 +11,7 @@ class DemandTest(unittest.TestCase):
     def test_channels(self):
         base = {"№ Кампании":"1", "Расход, ₽":"1,50", "Клики":"1", "Конверсии":"2"}
         search = dict(base, **{"Поисковый запрос":"", "Ключевая фраза":"не подставлять"})
-        network = dict(base, **{"Название площадки":"site", "Тип условия показа":"Фраза"})
+        network = dict(base, **{"Название площадки":"site", "Тип площадки":"Сети", "Тип условия показа":"Фраза"})
         rows = report("тест", [search, search, network])
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0][3:7], ("", 3, 2, 4))

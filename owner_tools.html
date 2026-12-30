@@ -1,0 +1,281 @@
+<script>
+$('builder').before(Object.assign(document.createElement('div'),{id:'sync'}));
+$('sync').innerHTML='<p>Только для рублёвого кабинета. Неделя — 7 полных дней, месяц — прошлый календарный. Сравнение с предыдущим периодом по МСК. Цифры CRM введите отдельно.</p><button id="fetchStats">Загрузить Директ и Метрику</button><p id="syncNote" role="status"></p>';
+$('out').parentElement.insertAdjacentHTML('beforebegin','<p>Запишите изменения с датами в поле выполненных работ. Внешняя модель получит текст сообщения без ссылки на статистику. Проверьте данные перед отправкой.</p><button id="explain">Добавить анализ ИИ</button><p id="explainNote" role="status"></p>');
+$('custom').insertAdjacentHTML('beforeend','<label>Бриф для ИИ · аудитория, предложение и подтверждённые условия<textarea id="brief" maxlength="2000"></textarea></label><p>После разбора выберите компанию ниже. Внешняя модель получит продукт, бриф и до 60 отзывов выбранной компании с оценками. Уберите имена, контакты и чувствительные сведения.</p>');
+$('company').parentElement.insertAdjacentHTML('afterend','<div id="semantic" hidden><button id="think">Разобрать отзывы с ИИ</button><p id="thinkNote" role="status"></p><div id="answers"></div></div>');
+let epoch=0;
+function invalidate(){
+ epoch++;$('semantic').hidden=model===demo;$('answers').replaceChildren();
+ for(const id of ['thinkNote','syncNote','explainNote'])$(id).textContent=''
+}
+for(const id of ['builder','custom','source','company','out'])$(id).addEventListener('input',invalidate);
+$('run').addEventListener('click',invalidate);
+$('empty').addEventListener('click',invalidate);
+async function request(button,note,data,apply){
+ const remote=data.action!=='stats';
+ if(!confirm(remote?'Отправить обезличенные данные внешней модели? Запрос может быть платным.':'Прочитать два периода из Директа и Метрики? Данные выбранного периода в форме будут заменены.'))return;
+ const ver=++epoch;
+ $(button).disabled=true;$(note).textContent='Загрузка…';
+ try{
+ const response=await fetch('/owner/insights',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ if(!response.ok)throw Error();
+ const result=await response.json();
+ if(ver===epoch){apply(result);$(note).textContent='Готово. Проверьте результат перед использованием.'}
+ }catch(e){if(ver===epoch)$(note).textContent=remote?'Не удалось получить ответ. Проверьте обезличивание, объём данных и подключение модели. Повтор может быть платным.':'Нет данных или отчёт ещё формируется. Проверьте доступ и повторите позже.'}
+ finally{$(button).disabled=false}
+}
+function fillStats([now,prev]){
+ const name=$('project').value;
+ ids.forEach(id=>$(id).value='');
+ $('project').value=name==='Кухни на заказ'?'':name;
+ $('dates').value=now.dates;$('n0').value=now.cost;
+ const describe=r=>r.dates+' · '+rub(Number(r.cost))+' с НДС · показы '+r.views+' · клики '+r.clicks+' · CPC '+r.cpc+'\n'+r.site;
+ const lines=[describe(now)];
+ if(prev){
+ $('n5').value=prev.cost;lines.push(describe(prev));
+ const change=(x,y)=>Number(y)?((x/y-1)*100).toFixed(1)+'%':'изменение на '+(x-y).toFixed(2);
+ lines.push('Расход — '+change(now.cost,prev.cost)+', клики — '+change(now.clicks,prev.clicks))
+ }else lines.push('Нет данных за предыдущий период.');
+ $('channels').value=lines.join('\n');generate()
+}
+$('fetchStats').onclick=()=>request('fetchStats','syncNote',{action:'stats',period:active?'month':'week'},fillStats);
+$('explain').onclick=()=>{
+ const summary=$('out').value.split('\nСтатистика\n')[0].replace(/https?:\/\/\S+/g,'');
+ if(!summary.trim()||!$('builder').reportValidity()){$('explainNote').textContent='Сначала подготовьте сообщение.';return}
+ request('explain','explainNote',{action:'report',summary},text=>{
+ $('out').value+='\n\nРазбор · проверить перед отправкой\n'+text
+ })
+};
+$('think').onclick=()=>{
+ const selected=model.names[$('company').selectedIndex];
+ const rows=$('raw').value.trim().split(/\r?\n/).map(x=>x.split('|').map(v=>v.trim())).filter(r=>r[0]===selected).map(r=>r[1]+' · '+r[2]);
+ if(!rows.length||rows.length>60||!$('brief').value.trim()){$('thinkNote').textContent='Заполните бриф и выберите от 1 до 60 отзывов одной компании.';return}
+ request('think','thinkNote',{action:'reviews',rows,product:model.product,brief:$('brief').value},items=>{
+ $('answers').replaceChildren();
+ for(const [theme,reason,search,network,visual,verify,quotes] of items){
+ const el=put($('answers'),'article','');put(el,'h3',theme);put(el,'p',reason);
+ quotes.forEach(q=>put(el,'blockquote',q));
+ for(const [name,value] of [['Поиск',search],['РСЯ',network],['Визуал',visual],['Проверить',verify]]){put(el,'b',name);put(el,'p',value)}
+ }
+ })
+};
+</script>
+<script>
+(()=>{
+$('sync').insertAdjacentHTML('beforebegin',`<details id="metPanel"><summary>Яндекс Метрика · сравнить посещаемость и цели</summary>
+<p>Только чтение. Для сопоставления выберите цель и счётчик проекта из подключённого кабинета. Достижения цели могут повторяться в одном визите.</p>
+<button id="metLoad">Загрузить счётчики</button>
+<div class="grid">
+<label>Счётчик<select id="metCounter"></select></label>
+<label>Цель<select id="metGoal"></select></label>
+<label>Период<select id="metPeriod"><option value="week">7 полных дней</option><option value="month">Прошлый месяц</option></select></label>
+<label>Последний переход<select id="metGroup"><option value="sources">Источники</option><option value="campaigns">Кампании Директа</option><option value="sites">Площадки Директа</option></select></label>
+</div><button id="metRun" disabled>Сравнить с предыдущим периодом</button>
+<p role="status" id="metNote"></p><div id="metResult"></div></details>`);
+const counter=$('metCounter'),goal=$('metGoal'),out=$('metResult'),note=$('metNote');
+let seq=0;
+function reset(){seq++;out.replaceChildren();note.textContent=''}
+function options(el,title,rows){
+ el.replaceChildren(new Option(title,''));
+ for(const [id,label] of rows)el.add(new Option(label+' · '+id,id))
+}
+async function query(action,done){
+ reset();const id=seq;
+ note.textContent='Загрузка…';
+ try{
+ const r=await fetch('/owner/insights',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({action,counter:counter.value,goal:goal.value,period:$('metPeriod').value,group:$('metGroup').value})});
+ if(!r.ok)throw Error();
+ const data=await r.json();
+ if(id!==seq)return;
+ note.textContent=data.error||'';
+ if(!data.error)done(data)
+ }catch(e){if(id===seq)note.textContent='Не удалось загрузить данные. Проверьте подключение.'}
+}
+$('metLoad').onclick=()=>{
+ $('metRun').disabled=true;counter.replaceChildren();goal.replaceChildren();
+ query('counters',rows=>options(counter,rows.length?'Выберите счётчик':'Нет доступных счётчиков',rows))
+};
+counter.onchange=()=>{
+ reset();goal.replaceChildren();$('metRun').disabled=!counter.value;
+ if(counter.value)query('goals',rows=>options(goal,'Без цели',rows))
+};
+for(const el of [goal,$('metPeriod'),$('metGroup')])el.onchange=reset;
+if('JOIN_ENABLED'==='yes'){
+$('metRun').insertAdjacentHTML('afterend',' <button id="joinRun">Сопоставить с Директом по ID</button>');
+$('joinRun').insertAdjacentHTML('beforebegin','<label>Аудит · допустимая цена достижения цели с НДС, ₽ (необязательно)<input type="number" step="0.01" min="0.01" id="auditLimit" placeholder="По экономике проекта"></label>');
+const limit=$('auditLimit');
+limit.oninput=reset;
+function diagnose([id,cost,clicks,visits,hits],previous,target){
+ const tips=[];
+ if(visits==null||hits==null||!visits)
+ return ['Нет данных для оценки. Проверьте счётчик на посадочной странице и сохранение yclid при переходах.'];
+ if(cost>0&&!hits)
+ tips.push('Расход '+rub(cost)+' без достижений. Проверьте срабатывание цели, затем запросы и площадки с расходом.' );
+ if(hits&&target&&cost/hits>target)
+ tips.push('Цена достижения '+rub(cost/hits)+' выше ориентира '+rub(target)+'. Сверьте качество обращений в CRM и выделите дорогие сегменты.');
+ if(previous&&previous[3]>0&&previous[4]>0){
+ const before=100*previous[4]/previous[3],now=100*hits/visits;
+ const fmt=v=>v.toLocaleString('ru-RU',{maximumFractionDigits:2});
+ if(now<before)tips.push('Достижений на 100 визитов стало меньше ('+fmt(before)+' → '+fmt(now)+'). Сравните устройства, посадочные страницы и изменения формы.');
+ if(target&&hits>0&&cost>0&&previous[1]>0&&cost/hits<=target&&previous[1]/previous[4]<=target&&now>=before)
+ tips.push('Цена в пределах ориентира оба периода. Перед тестом расширения проверьте объём данных, долю целевых обращений и продажи в CRM.');
+ }
+ return tips
+}
+function showAudit([current,previous],target){
+ put(out,'h3','Аудит кампаний · '+current.dates);
+ if(!current.rows.length||current.sampled){
+ put(out,'p',current.sampled?'Метрика вернула выборку. Для оценки нужен полный отчёт.':'Нет строк Директа для аудита. Проверьте кабинет и период.');
+ return
+ }
+ put(out,'p','Подсказки для проверки. При малом числе визитов выводы предварительные. Достижения могут повторяться и не равны заявкам.');
+ if(!target)put(out,'p','Укажите допустимую цену для оценки стоимости и потенциала расширения.');
+ const prior=new Map(previous&&!previous.sampled?previous.rows.map(r=>[r[0],r]):[]);
+ if(!prior.size)put(out,'p','Нет полных данных Директа и Метрики за предыдущий период для сравнения.');
+ const candidates=[];
+ const list=put(out,'ul','');
+ for(const row of current.rows){
+ const tips=diagnose(row,prior.get(row[0]),target);
+ if(tips.length){
+ candidates.push(row);
+ const label=candidates.length<=20&&'PLAN_ENABLED'==='yes'?'К'+candidates.length+' · ':'';
+ put(list,'li',label+'№ '+row[0]+' · '+tips.join(' '))
+ }
+ }
+ if(!list.children.length)put(out,'p','По доступным показателям замечаний нет. Сверьте объём данных и выбранную цель.')
+ if(!candidates.length||'PLAN_ENABLED'!=='yes')return;
+ const rows=candidates.slice(0,20).map(r=>[r.slice(1,5),prior.get(r[0])?.slice(1,5)??null]);
+ put(out,'p','Внешняя модель получит показатели за два периода и ориентир цены без ID и названий. В плане до трёх действий. Кампаний с замечаниями в анализе по убыванию расхода — '+rows.length+' из '+candidates.length+'.');
+ planButton(rows,target,'campaigns')
+}
+function planButton(rows,target,mode){
+ const button=put(out,'button',mode==='site'?'Разобрать сайт с ИИ':'Получить план оптимизации с ИИ');
+ button.type='button';
+ const status=put(out,'p',''),answer=put(out,'div','');
+ status.setAttribute('role','status');
+ answer.style.whiteSpace='pre-wrap';
+ button.onclick=async()=>{
+ if(!confirm('Отправить показатели внешней модели? Запрос может быть платным. Реклама не изменится.'))return;
+ button.disabled=true;status.textContent='Готовлю план…';answer.textContent='';
+ try{
+ const response=await fetch('/owner/insights',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({action:'plan',mode,period:$('metPeriod').value,target,rows})});
+ if(!response.ok)throw Error();
+ const text=await response.json();
+ if(typeof text!=='string'||!text.trim())throw Error();
+ answer.textContent=text;status.textContent='План для проверки. Изменения в Директ не вносились.'
+ }catch(e){status.textContent='Не удалось получить план. Проверьте подключение модели. Повтор может быть платным.'}
+ finally{button.disabled=false}
+ }
+}
+$('joinRun').onclick=()=>{
+ if(!counter.value||!goal.value){reset();note.textContent='Выберите счётчик и цель';return}
+ if(!limit.reportValidity())return;
+ query('joined',reports=>{
+ showAudit(reports,limit.valueAsNumber);
+ put(out,'p','Расход с НДС, ₽ · последний переход · достижения могут повторяться. Прочерк означает отсутствие данных или невозможность расчёта.');
+ const lines=[];
+ if(reports.some(r=>!r.matched)){
+ put(out,'p','Без совпадений по ID нельзя рассчитать стоимость достижения. Можно проверить переходы отдельно по данным счётчика.');
+ const check=put(out,'button','Показать кампании в Метрике без расходов');
+ check.type='button';
+ check.onclick=()=>{$('metGroup').value='campaigns';$('metRun').click()};
+ }
+ for(const report of reports){
+ const {rows,dates,matched,sampled}=report;
+ put(out,'h3',dates+(sampled?' · выборка':''));
+ put(out,'p',rows.length?'Совпало кампаний: '+matched+' из '+rows.length:'В Директе нет строк за период');
+ if(!rows.length)continue;
+ if(!matched)put(out,'p','Проверьте, относится ли счётчик к подключённому кабинету, и есть ли переходы из Директа.');
+ const box=put(out,'div','');box.style.overflowX='auto';
+ const table=put(box,'table',''),head=table.insertRow();
+ for(const h of ['ID','Расход ₽','Клики','Визиты','Достижения','₽ за достижение','Проверка'])put(head,'th',h);
+ for(const row of rows){
+ const tr=table.insertRow();
+ row.forEach((v,i)=>tr.insertCell().textContent=v==null?'—':i?v.toLocaleString('ru-RU'):String(v))
+ }
+ if(matched){
+ const sums=rows.filter(r=>r[3]!=null&&r[4]!=null).reduce((a,r)=>a.map((v,i)=>v+r[i+1]),[0,0,0,0]);
+ lines.push(dates+' · '+matched+' из '+rows.length+' кампаний'+(sampled?' (выборка)':'')+' · '+rub(+sums[0].toFixed(2))+' · клики '+sums[1]+' · визиты '+sums[2]+' · достижения '+sums[3])
+ }
+ }
+ if(lines.length){
+ const summary='Только совпавшие кампании · '+goal.selectedOptions[0].text+' · последний переход\n'+lines.join('\n');
+ const add=put(out,'button','Добавить сводку в поле каналов отчёта');
+ add.type='button';add.onclick=()=>{
+ if(active!==Number($('metPeriod').value==='month')){note.textContent='Выберите тот же период в отчёте';return}
+ const field=$('channels');
+ if(!field.value.includes(summary))field.value=[field.value,summary].filter(Boolean).join('\n');
+ generate();note.textContent='Сводка добавлена. Проверьте проект, даты и остальные поля отчёта.'
+ }
+ }
+ })
+};
+}
+$('metRun').onclick=()=>query('metrika',rows=>{
+ if($('metGroup').value==='sites'&&goal.value&&!rows[0].sampled){
+ const sites=rows[0].items.filter(([name,m])=>name!=='Без источника'&&m[0]>0&&m[5]===0);
+ put(out,'h3','Площадки без достижений · '+rows[0].dates);
+ put(out,'p','Среди первых 50 строк по визитам найдено площадок без достижений: '+sites.length+'. Перед исключением проверьте расходы и объём трафика в Директе.');
+ for(const [name,m] of sites.slice(0,5))put(out,'p',name+' · визитов: '+m[0])
+ }
+ if('PLAN_ENABLED'==='yes'&&goal.value&&rows.length===2&&rows.every(r=>!r.sampled&&r.totals.length===7)&&rows[0].totals[0]>0){
+ put(out,'h3','ИИ-диагностика всего сайта');
+ put(out,'p','Модель получит только итоги счётчика за два периода по всем источникам, без названий, идентификаторов и расходов. Выбранная группировка относится только к таблицам.');
+ planButton(rows.map(r=>r.totals),null,'site')
+ }
+ const titles=['Визиты','Посетители','Отказы, %','Глубина','Время, с','Достижения','Конверсия, %'];
+ const format=n=>n==null?'—':n.toLocaleString('ru-RU',{maximumFractionDigits:2});
+ if(rows.length===2){
+ const [now,prev]=rows;
+ if(rows.every(r=>!r.sampled&&Number.isFinite(r.totals[0]))){
+ const lines=['Сайт · '+counter.selectedOptions[0].text.replace(/ · [0-9]+$/,'')+' · все источники',
+ 'Сравнение '+prev.dates+' → '+now.dates,
+ 'Визиты — '+format(prev.totals[0])+' → '+format(now.totals[0])];
+ if(goal.value&&rows.every(r=>Number.isFinite(r.totals[5]))){
+ const a=prev.totals[5],b=now.totals[5];
+ lines.push('Цель «'+goal.selectedOptions[0].text.replace(/ · [0-9]+$/,'')+'» · достижений '+format(a)+' → '+format(b));
+ if(rows.every(r=>r.totals[0]>0&&Number.isFinite(r.totals[6])))lines.push('Конверсия — '+format(prev.totals[6])+'% → '+format(now.totals[6])+'%');
+ lines.push('Достижения могут повторяться. Число заявок нужно сверить с CRM.');
+ if(now.totals[0]>prev.totals[0]&&b<a)lines.push('Визитов стало больше, достижений меньше. Сначала проверим срабатывание цели, затем сравним источники трафика.');
+ }
+ lines.push('Данные о расходах в эту сводку не входят.');
+ put(out,'h3','Сводка для собственника без расходов');
+ const copy=put(out,'textarea','');
+ copy.id='siteSummary';copy.readOnly=true;copy.rows=9;copy.setAttribute('aria-label','Сводка по сайту');
+ copy.value=lines.join('\n');
+ const select=put(out,'button','Выделить текст для копирования');
+ select.type='button';select.onclick=()=>{copy.focus();copy.select()};
+ }
+ put(out,'h3','Динамика по всему счётчику'+(rows.some(r=>r.sampled)?' · выборка':''));
+ put(out,'p','Итоги включают все источники. Сравниваются полные периоды, число дней в месяцах может отличаться.');
+ const wrap=put(out,'div','');wrap.style.overflowX='auto';
+ const grid=put(wrap,'table',''),head=grid.insertRow();
+ for(const h of ['Показатель',prev.dates,now.dates,'Изменение'])put(head,'th',h);
+ now.totals.forEach((v,i)=>{
+ const b=prev.totals[i],points=i===2||i===6;
+ let change='—';
+ if(v!=null&&b!=null&&(points||b>0)){
+ const d=points?v-b:100*(v-b)/b;
+ change=(d>=0.005?'+':'')+format(d)+(points?' п. п.':' %')
+ }else if(b===0&&v!=null)change=v===0?'Без изменений':'Было 0';
+ const tr=grid.insertRow();
+ for(const cell of [titles[i],format(b),format(v),change])tr.insertCell().textContent=cell
+ })
+ }
+ for(const row of rows){
+ put(out,'h3',row.dates+(row.sampled?' · выборка':''));
+ put(out,'p',row.totals.map((v,i)=>titles[i]+' '+format(v)).join(' · '));
+ const box=put(out,'div','');box.style.overflowX='auto';
+ const table=put(box,'table',''),head=table.insertRow();
+ for(const h of ['До 50 строк',...titles.slice(0,row.totals.length)])put(head,'th',h);
+ for(const [name,metrics] of row.items){
+ const tr=table.insertRow();
+ for(const value of [name,...metrics.map(format)])tr.insertCell().textContent=value
+ }
+ }
+});
+})();
+</script>

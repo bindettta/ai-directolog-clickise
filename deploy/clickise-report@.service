@@ -1,0 +1,9 @@
+[Unit]
+Description=Clickise daily report %i
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ai-directolog-clickise
+EnvironmentFile=%h/.config/clickise/%i.env
+ExecStart=/usr/bin/python3 -B daily_monitor.py --send --period scheduled
+UMask=0077
+NoNewPrivileges=yes

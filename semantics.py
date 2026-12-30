@@ -1,5 +1,6 @@
 """Разбор поисковых гипотез. Статистика РСЯ сюда не подмешивается."""
 import re
+import negative_checks as checks
 from review import norm
 from demand import segment
 from urgency import classify
@@ -8,9 +9,21 @@ FLAGS = ("своими руками", "как сделать", "скачать",
          "резюме", "реферат", "бесплатно", "инструкция", "что такое")
 
 
+def readiness(text):
+    """Гипотеза для проверки по выдаче, без автоматического изменения ставок."""
+    if re.search(r"\b(как выбрать|сравнить|сравнение|отзывы|какой выбрать)\b", text):
+        return "Тёплый"
+    if re.search(r"\b(как избавиться|как убрать|как устранить|принцип работы|что такое)\b", text):
+        return "Холодный"
+    if re.search(r"\b(купить|заказать|цена|стоимость|записаться)\b", text):
+        return "Горячий"
+    return "Проверить выдачу в регионе"
+
+
 def analyze(product, terms, negatives, intent):
     seen, groups, rows = {}, {}, []
-    masks = [(n, set(norm(n).split())) for n in negatives if norm(n)]
+    orders = {}
+    masks = checks.masks(negatives)
     generic = {"ремонт", "доставка", "продажа", "установка", "услуги", "аренда", "монтаж"}
     subject = set(norm(product).split()) - generic
     for term in terms:
@@ -18,7 +31,7 @@ def analyze(product, terms, negatives, intent):
         words = set(text.split())
         key = tuple(sorted(text.split()))
         label = intent(term)
-        hits = [n for n, mask in masks if mask <= words]
+        hits = checks.intersections(term, masks)
         flag = next((f for f in FLAGS if f" {f} " in f" {text} "
                      and f" {f} " not in f" {norm(product)} "), "")
         game_download = flag == "скачать" and bool(
@@ -29,7 +42,8 @@ def analyze(product, terms, negatives, intent):
         elif re.search(r'[!+"\[\]|()\-]', term):
             status, reason = "Проверить", "Возможные операторы или дефис. Сохранена исходная запись."
         elif hits:
-            status, reason = "Конфликт", "Пересечение с минус-фразами"
+            status = "Проверить" if any(re.search(r'[!+"\[\]|()]', n) for n in hits) else "Конфликт"
+            reason = "Сверить минус-фразы и операторы вручную" if status == "Проверить" else "Пересечение с минус-фразами"
         elif game_download:
             status, reason = "Проверить", "Скачивание может быть целью. Сверить продукт и посадочную страницу."
         elif flag:
@@ -37,12 +51,18 @@ def analyze(product, terms, negatives, intent):
         elif (subject and words & generic & set(norm(product).split()) and not words & subject
               and not (norm(product) == "доставка цветов" and "цветы" in words)):
             status, reason = "Проверить", "Совпадает только общий вид услуги"
-        elif key in seen:
-            status, reason = "Повтор", seen[key]
+        elif text in seen:
+            status, reason = "Повтор", seen[text]
         else:
-            seen[key] = term
-            groups.setdefault(label, []).append(term)
+            seen[text] = term
+            if key in orders:
+                reason = "Сверить порядок слов с фразой «" + orders[key] + "»"
+                status = "Проверить"
+            else:
+                orders[key] = term
+                groups.setdefault(label, []).append(term)
         rows.append({"Фраза": term, "Группа": label, "Статус": status, "Причина": reason,
+                     "Готовность к покупке": readiness(text),
                      "Тип спроса": segment(product, term),
                      "Срочность по тексту": classify(term)[0], "Пересечения": hits,
                      "Кандидат в минус-фразы": "" if game_download else flag})
@@ -71,4 +91,5 @@ def audit(rows, plan):
     counts = {k: sum(r["Статус"] == k for r in rows)
               for k in ("В плане", "Проверить", "Конфликт", "Повтор")}
     return {"Всего": len(rows), **counts, "Ошибки": errors, "Разбор": rows,
+            "Пересечения групп": checks.group_overlaps(active),
             "Кандидаты в минус-фразы для проверки": sorted({r["Кандидат в минус-фразы"] for r in rows} - {""})}

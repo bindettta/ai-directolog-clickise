@@ -67,7 +67,7 @@ def direct(login, start, end):
             "<th>Клики</th><th>Расход</th><th>CPC</th></tr>" + "".join(body) + "</table>") if body else "За период нет данных."
 
 
-def metrika(login, start, end):
+def site_totals(login, start, end):
     counter = json.loads(secret("CLICKISE_COUNTERS"))[login]
     if not re.fullmatch(r"[1-9][0-9]{0,11}", str(counter)):
         raise ValueError
@@ -76,7 +76,13 @@ def metrika(login, start, end):
                   headers={"Authorization": "OAuth " + secret("YANDEX_METRIKA_TOKEN")})
     data = json.loads(read(req))
     visits, users = data["totals"]
-    note = " Выборочные данные." if data.get("sampled") else ""
+    return int(visits), int(users), bool(data.get("sampled"))
+
+
+def metrika(login, start, end):
+    visits, users, sampled = site_totals(login, start, end)
+    counter = json.loads(secret("CLICKISE_COUNTERS"))[login]
+    note = " Выборочные данные." if sampled else ""
     return (f"<h2>Метрика · счётчик {counter}</h2>Все источники за период. Визиты {int(visits)}, "
             f"посетители {int(users)}.{note} Для оценки рекламных заявок нужны цели и атрибуция.")
 
