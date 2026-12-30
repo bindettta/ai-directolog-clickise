@@ -196,13 +196,17 @@ def page(db):
     return ''.join(html).encode()
 
 
+def init(db):
+    db.execute('CREATE TABLE IF NOT EXISTS plans(id INTEGER PRIMARY KEY, body TEXT UNIQUE)')
+    db.execute('CREATE TABLE IF NOT EXISTS observations(plan INTEGER, body TEXT, verdict TEXT, stamp TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(plan,body))')
+
+
 def handle(handler):
     try:
         folder = Path.home()/'.local/share/aidirectolog'
         folder.mkdir(mode=0o700,parents=True,exist_ok=True)
         with closing(sqlite3.connect(folder/'history.sqlite3')) as db, db:
-            db.execute('CREATE TABLE IF NOT EXISTS plans(id INTEGER PRIMARY KEY, body TEXT UNIQUE)')
-            db.execute('CREATE TABLE IF NOT EXISTS observations(plan INTEGER, body TEXT, verdict TEXT, stamp TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(plan,body))')
+            init(db)
             if handler.command == 'POST':
                 size = int(handler.headers.get('Content-Length',0))
                 if not 0 < size <= 32768:
