@@ -41,7 +41,7 @@ def report(product, rows):
                             row.get("Категория запроса", ""))
             channel = "Поиск"
         else:
-            channel, group, query = "РСЯ", row["Тип условия показа"], row["Название площадки"]
+            channel, group, query = ("РСЯ" if "Тип площадки" in row else "Площадки"), row["Тип условия показа"], row["Название площадки"]
         key = campaign, channel, group, query
         stats = totals[key]
         values = []
@@ -66,7 +66,7 @@ def report(product, rows):
             note = "Запрос скрыт. Проверить группу без добавления минус-фраз"
         elif channel == "Поиск" and (campaign, norm(query)) in converted:
             note = "Есть конверсии в другом сегменте. Сохранить до сверки"
-        elif cost and channel == "РСЯ":
+        elif cost and channel in ("РСЯ", "Площадки"):
             note = "Проверить площадку и условие показа отдельно"
         elif cost and group == "Возможно нецелевой":
             note = "Кандидат в минус-фразы после проверки смысла и пересечений"

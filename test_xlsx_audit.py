@@ -117,3 +117,34 @@ class EconomicsTest(TestCase):
             page = xlsx_audit.render("x", book, ai=True)
             model.assert_not_called()
             self.assertIn("Цели не подтверждены", page.decode())
+
+class CampaignComparison(TestCase):
+    def test_device_split(self):
+        data = Audit().book([["Поисковый запрос","№ Кампании","Расход, ₽","Клики","Конверсии","Тип устройства","Категория запроса"],
+                             ["x","1","120","3","2","PC","Целевые"],
+                             ["y","2","500","1","0","PC","Широкие"]])
+        page = xlsx_audit.render("product", data).decode()
+        self.assertEqual(page.count("Сравнение внутри кампании"), 2)
+        self.assertIn("PC</td><td>120.00</td><td>3</td><td>40.00</td><td>2</td><td>60.00", page)
+        self.assertIn("PC</td><td>500.00</td><td>1</td><td>500.00</td><td>0</td><td>—", page)
+
+    def test_large_without_network_type(self):
+        data = Audit().book([["Название площадки","№ Кампании","Расход, ₽","Клики","Конверсии","Тип условия показа","Можно запретить площадку"]]
+                            + [["site","2","1","1","0","Фраза","Нет"]] * 10001)
+        page = xlsx_audit.render("product", data).decode()
+        self.assertIn("Площадки · № 2", page)
+        self.assertIn("Нет</td><td>10001.00", page)
+
+
+class Sensitivity(TestCase):
+    def test_campaign_four(self):
+        from decimal import Decimal
+        text = xlsx_audit.cpa_sensitivity(Decimal("5741.08"), 5, 0)
+        for value in ("1435.27 ₽", "+25.0%", "956.85 ₽"):
+            self.assertIn(value, text)
+
+    def test_boundaries(self):
+        for cost, goals, anomalies, expected in [(10, 0, 0, "не определён"),
+                (10, 1, 0, "определить нельзя"), (0, 2, 0, "нулевой"),
+                (10, 3, 1, "отложено")]:
+            self.assertIn(expected, xlsx_audit.cpa_sensitivity(cost, goals, anomalies))

@@ -46,3 +46,14 @@ class ModelTest(unittest.TestCase):
         from demand import segment
         for product, query in [("Eco RP", "эко рп"), ("Эко РП", "eco rp"), ("Eko RP", "эко рп")]:
             self.assertEqual(segment(product, query), "Свой бренд")
+
+
+class AdjustmentReview(unittest.TestCase):
+    def test_review(self):
+        import audit_model
+        for note, expected in [("Смартфоны −30 %", True), ("Увеличить бюджет на 15 процентов", True),
+                               ("CR 0,7%", False), ("Проверить ставки", False)]:
+            with self.subTest(note=note), patch("audit_model.complete", return_value=note):
+                result = audit_model.analyze("Поиск", [], 0)
+                self.assertEqual(result.startswith("Проверьте проценты"), expected)
+                self.assertTrue(result.endswith(note))
