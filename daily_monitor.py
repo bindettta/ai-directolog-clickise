@@ -46,6 +46,9 @@ def report(label, day, current, previous, limit=None):
     stalled = [str(cid) for cid, (shows, count, _) in ranked if shows and not count]
     if stalled:
         lines.append(f"⚠️ Показы без кликов · {len(stalled)} камп. Первые номера " + ', '.join(stalled[:5]))
+    from priorities import tasks
+    lines.append("Что проверить сегодня · по приоритету")
+    lines.extend(f"{i}. {item}" for i,item in enumerate(tasks(current,previous,limit),1))
     lines.append("Данные о заявках и продажах не включены.")
     return '\n'.join(lines)
 

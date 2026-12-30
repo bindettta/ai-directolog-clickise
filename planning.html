@@ -1,0 +1,68 @@
+<script>
+(()=>{
+const box=document.createElement('section');
+box.id='planning';
+box.innerHTML=`<h2>Диагностика и план на сегодня</h2><a href="/owner/week">Составить план на неделю</a>
+<p>Используются расход, бюджет и уникальные заявки из отчёта выше. Замените учебный пример и сверьте периоды, цели и задержку учёта. Результаты остаются в этой вкладке.</p>
+<div class="grid">
+<label>Клики сейчас<input id="curClicks" type="number" min="0" step="1"></label>
+<label>Клики ранее<input id="oldClicks" type="number" min="0" step="1"></label>
+<label>Заявки ранее по CRM<input id="oldLeads" type="number" min="0" step="1"></label>
+<label>Плановый бюджет, ₽<input id="nextBudget" type="number" min="0" step="0.01"></label>
+<label>Цель по заявкам<input id="goalLeads" type="number" min="1" step="1"></label>
+<label>Изменение цены заявки для сценариев, %<input id="spread" type="number" min="1" max="90" value="20"></label>
+</div><h3>В порядке проверки</h3><ol id="todo"></ol>
+<h3>Сценарии на следующий период</h3><div id="variants" class="grid"></div>
+<p>Средний сценарий сохраняет текущую цену заявки. Два других показывают, что изменится при её росте или снижении. Это расчёт при сопоставимом спросе, без гарантии объёма. Заявки округлены вниз, нужный бюджет вверх до рубля.</p></section>`;
+$('report').after(box);
+const extra=['curClicks','oldClicks','oldLeads','nextBudget','goalLeads'];
+const num=id=>$(id).value===''?null:$(id).valueAsNumber;
+function draw(){
+ const list=$('todo'),cards=$('variants');
+ list.replaceChildren();cards.replaceChildren();
+ function task(text){const li=document.createElement('li');li.textContent=text;list.append(li)}
+ const keys=['n0','n1','n2','n5',...extra,'spread'];
+ if(keys.some(k=>!$(k).validity.valid||num(k)>1e12)||num('spread')===null){
+  task('Проверьте значения. Количество должно быть целым, разброс от 1 до 90%.');return
+ }
+ const [cost,limit,n,old,c,oc,on,budget,target,spread]=keys.map(num);
+ if(cost!==null&&limit!==null&&cost>=limit)task('Бюджет периода исчерпан. Сверьте расход и лимит до продолжения теста.');
+ if((c===0&&n>0)||(oc===0&&on>0)){
+  task('Есть заявки при нуле кликов. Сверьте источники и задержку учёта до прогноза.');return
+ }
+ if(c===0&&oc>0)task('Клики прекратились. Сверьте показы, статус кампании и расписание.');
+ if(n===0&&cost>0)task('Расход есть, заявок нет. Проверьте формы, звонки и передачу в CRM.');
+ if(n>0&&on>0&&cost!==null&&old>0&&cost*on>old*n)task('Цена заявки выросла с '+rub(old/on)+' до '+rub(cost/n)+'. Сверьте качество заявок и продажи.');
+ if(c>0&&oc>0){
+  if(cost!==null&&old>0&&cost*oc>old*c)task('Клик подорожал с '+rub(old/oc)+' до '+rub(cost/c)+'. Проверьте доли дорогих запросов и площадок.');
+  if(n!==null&&on!==null&&n*oc<on*c)task('Конверсия кликов в заявки снизилась с '+(100*on/oc).toFixed(2)+'% до '+(100*n/c).toFixed(2)+'%. Проверьте трафик, страницу, формы и звонки.');
+ }
+ if([cost,c,oc,on,old,n].includes(null)||!oc||!c||!old)task('Для полного сравнения нужны данные двух периодов, клики в каждом и положительный прошлый расход.');
+ if(!list.children.length)task('По введённым данным ухудшения цены клика и конверсии не выявлено. Сверьте продажи.');
+ if(!cost||!n){cards.textContent='Для расчёта нужны положительные расход и число уникальных заявок.';return}
+ if(budget===null&&target===null){cards.textContent='Укажите плановый бюджет или цель по заявкам.';return}
+ if(n===1)task('В основе расчёта одна заявка. Дождитесь дополнительных данных до масштабирования.');
+ for(const [title,factor] of [['Дороже',100+spread],['Как сейчас',100],['Дешевле',100-spread]]){
+  const card=document.createElement('article');
+  const numerator=BigInt(Math.round(cost*100))*BigInt(factor),denominator=BigInt(n)*100n;
+  const rows=[title+' · '+rub(cost/n*factor/100)+' за заявку'];
+  if(budget!==null)rows.push('Заявок при плане — '+(BigInt(Math.round(budget*100))*denominator/numerator));
+  if(target!==null){
+   const divisor=denominator*100n;
+   rows.push('Бюджет для цели — '+((BigInt(target)*numerator+divisor-1n)/divisor)+' ₽');
+  }
+  for(const row of rows){const p=document.createElement('p');p.textContent=row;card.append(p)}
+  cards.append(card)
+ }
+}
+function reset(){for(const k of extra)$(k).value='';draw()}
+box.addEventListener('input',draw);
+$('builder').addEventListener('input',draw);
+$('period').addEventListener('change',reset);
+$('empty').addEventListener('click',reset);
+document.addEventListener('direct-stats',({detail:[now,prev]})=>{
+ reset();$('curClicks').value=now.clicks??'';$('oldClicks').value=prev?.clicks??'';draw()
+});
+draw()
+})();
+</script>

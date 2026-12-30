@@ -37,7 +37,7 @@ function fillStats([now,prev]){
  const change=(x,y)=>Number(y)?((x/y-1)*100).toFixed(1)+'%':'изменение на '+(x-y).toFixed(2);
  lines.push('Расход — '+change(now.cost,prev.cost)+', клики — '+change(now.clicks,prev.clicks))
  }else lines.push('Нет данных за предыдущий период.');
- $('channels').value=lines.join('\n');generate()
+ $('channels').value=lines.join('\n');generate();document.dispatchEvent(new CustomEvent('direct-stats',{detail:[now,prev]}))
 }
 $('fetchStats').onclick=()=>request('fetchStats','syncNote',{action:'stats',period:active?'month':'week'},fillStats);
 $('explain').onclick=()=>{

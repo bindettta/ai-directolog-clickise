@@ -17,4 +17,5 @@ def page(owner=False):
         page = page.replace('<a href="/">← AI-директолог', '<a href="/owner/">← Кабинет').replace(
             'Данные обрабатываются в этой вкладке.', 'Внешние запросы выполняются только по кнопкам с подтверждением.')
         page = page.replace('</html>', (ROOT / 'owner_tools.html').read_text().replace('JOIN_ENABLED', 'yes').replace('PLAN_ENABLED', 'yes') + '</html>')
+        page = page.replace('</html>', (ROOT / 'planning.html').read_text() + '</html>')
     return page.replace('__DATA__', payload).encode()

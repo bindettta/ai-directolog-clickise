@@ -72,7 +72,7 @@ class Landing(HTMLParser):
             self.anchor[1].append(data.strip())
 
 
-def inspect_site(data, version):
+def inspect_site(data, version, *, include_text=False):
     page = Landing(data["website"])
     try:
         page.feed(download(page.url))
@@ -92,7 +92,7 @@ def inspect_site(data, version):
         issues.append("Не найден H1.")
     if not page.tags.intersection({"form", "phone", "button"}):
         issues.append("Не найдены форма, кнопка или телефонная ссылка.")
-    return {"Версия": version, "Адрес": page.url, "Совпадения": matches,
+    return {**({"text":body} if include_text else {}), "Версия": version, "Адрес": page.url, "Совпадения": matches,
             "Цены для сверки": re.findall(r"\b\d[\d ]{0,14}(?:₽|руб\b)", body, re.I)[:10],
             "Разделы для быстрых ссылок": page.links, "Замечания": issues,
             "Вручную": "Проверить первый экран, мобильную форму, доверие и передачу заявки. JavaScript не выполнялся."}

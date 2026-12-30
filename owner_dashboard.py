@@ -56,7 +56,7 @@ def render(login, token, rows, days, requested=False):
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Директ · Кампании</title><style>{STYLE}</style>
     <header><strong>AI-директолог / {escape(login)}</strong>Только чтение</header>
-    <nav><a href="/owner/history">Журнал решений</a> · <a href="/owner/insights#report">Отчёт собственнику</a> · <a href="/owner/insights#reviews">Отзывы и объявления</a></nav>
+    <nav><a href="/owner/center">Центр управления</a> · <a href="/owner/market">Конкуренты</a> · <a href="/owner/week">План недели</a> · <a href="/owner/history">Журнал решений</a> · <a href="/owner/insights#report">Отчёт собственнику</a> · <a href="/owner/insights#reviews">Отзывы и объявления</a></nav>
     <h1>Кампании · {len(rows)}</h1><nav>{links} {start:%d.%m.%Y} — {end:%d.%m.%Y} МСК</nav>"""
     try:
         stats = performance.campaign_stats(login, str(start), str(end), token)
