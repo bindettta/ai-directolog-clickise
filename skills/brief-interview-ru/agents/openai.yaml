@@ -1,0 +1,4 @@
+interface:
+  display_name: "Бриф для Яндекс Директа"
+  short_description: "Проводит интервью и собирает бриф для рекламы"
+  default_prompt: "Используй $brief-interview-ru и задай первый вопрос по рекламе."

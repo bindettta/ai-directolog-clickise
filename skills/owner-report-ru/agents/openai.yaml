@@ -1,0 +1,4 @@
+interface:
+  display_name: "Отчёт собственнику"
+  short_description: "Готовит недельные и месячные отчёты по рекламе"
+  default_prompt: "Используй $owner-report-ru, чтобы подготовить отчёт собственнику по данным Директа и CRM."

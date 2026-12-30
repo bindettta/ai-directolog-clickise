@@ -202,7 +202,10 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <label>ID региона Яндекса для Wordstat (сверьте с географией)<input name="region" inputmode="numeric" value="{esc(extra.get('region',''))}"></label>
 {CONTROLS}{controls}<br><button formnovalidate>Проверить бриф</button>
 <button>Собрать черновик</button><button formaction="/export">Скачать локальный черновик JSON</button>
-{external}</form><p><a href="/rsya-frames" target="_blank" rel="noopener">РСЯ · Подготовить фото в четырёх форматах</a></p>{result}
+{external}</form>
+<form method="post" action="/client-workflow" {'hidden' if jury else ''}>
+<input type="hidden" name="account" value="{esc(account)}"><input type="hidden" name="project" value="{esc(project)}">
+<button>Пошаговый бриф и отчёт собственнику</button></form><p><a href="/rsya-frames" target="_blank" rel="noopener">РСЯ · Подготовить фото в четырёх форматах</a></p>{result}
 {monthly.FORM}<hr><h2>Проверка одного теста</h2><p>Введите данные за один период. Рекомендации не меняют кабинет.</p>
 <form method="post" action="/check"><div class="grid">
 <label>Расход, ₽<input type="number" min="0" name="spend" required></label>
@@ -260,6 +263,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(render(Brief(**{k: fields.get(k, "") for k in FIELDS}), extra=fields, jury=self.jury, services=self.services))
 
     def do_POST(self):  # noqa: N802
+        if self.path == "/client-workflow":
+            import client_workflow
+            return client_workflow.handle(self)
         if self.path not in ("/", "/empty", "/monthly", "/performance", "/audit", "/audit-ai", "/verify", "/export", "/check", "/suggest", "/demand", "/pagespeed", "/landing"):
             return self.send_error(404)
         if (self.jury or self.path != "/check") and not self.valid_origin(post=True):
