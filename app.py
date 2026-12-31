@@ -18,6 +18,7 @@ from versions import CONTROLS
 from assistants import revision, demand, propose
 from dataclasses import dataclass
 from draft import build, diagnose, validate
+from campaign_checks import RISKS, apply_price, risk_note
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 
@@ -99,6 +100,8 @@ def creative_form(packet, draft):
     ad = draft.get("Выбранное объявление") or next(iter(variants), {})
     prompt = (f'Квадратная реклама РСЯ. Продукт — {task["Продукт"][:180]}. Регион — {str(region)[:80]}. '
               f'Аудитория — {audience}. {task["Сюжет"]}. Цель — {str(task["Призыв"])[:100]}. ')
+    if task.get("Цена"):
+        prompt += f'Подтверждённая цена — {task["Цена"]}. Не печатай её на фото. '
     if ad:
         prompt += f'Смысл объявления — {ad["Заголовок"][:100]}. {ad["Текст"][:180]}. '
     prompt += ('Реалистичная фотография. Главный объект в центре, свободные края для кадрирования. '
@@ -216,6 +219,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
                       for x in projects.profiles())
     options = "".join(f'<label>{label}<textarea name="{key}">{esc(extra.get(key, ""))}</textarea></label>'
                       for key, label in [("phrases", "Фразы по одной на строку"), ("exclusions", "Минус-фразы по одной на строку"), ("benefit", "Подтверждённое преимущество"),
+                         ("price", "Подтверждённая цена услуги, ₽ · целое число для всех групп. Оставьте пустым при разных тарифах"),
                          ("links", "Быстрые ссылки, до 8 строк. Заголовок | Описание | URL"),
                          ("callouts", "Уточнения по одному на строку, до 25 символов"),
                          ("share", "Доля Поиска, % от недельного бюджета. Остаток на РСЯ"),
@@ -284,6 +288,8 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <label><span><input type="checkbox" name="verified"> CRM подтверждает уникальные целевые лиды</span></label>
 <label><span><input type="checkbox" name="stable"> Данных достаточно, результат повторяется в сопоставимых периодах</span></label>
 <label><span><input type="checkbox" name="approved"> Согласован лимит теста 5 CPA</span></label>
+<fieldset><legend>Что могло исказить результат? Отметьте все риски</legend>
+{"".join(f'<label><input type="checkbox" name="risk_{key}"> {label}</label>' for key,(label,_) in RISKS.items())}</fieldset>
 <button>Проверить тест</button></form></main>"""
     return html.encode("utf-8")
 
@@ -381,6 +387,7 @@ class Handler(BaseHTTPRequestHandler):
                 note = diagnose(*numbers, "mature" in values, "approved" in values,
                                 stable="stable" in values, verified="verified" in values,
                                 manual="manual" in values, clicks=clicks)
+                note = risk_note(values, note, *numbers)
                 return self.reply(('<meta charset="utf-8"><h2>Рекомендация</h2><p>'
                                    + esc(note) + '</p><p>Изменений в кабинете нет. Вернитесь назад к брифу.</p>').encode())
         except (ValueError, KeyError):
@@ -405,11 +412,24 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/demand" and not re.fullmatch("[1-9][0-9]{0,9}", region):
             audit["errors"].append("Какой числовой ID региона Яндекса использовать для Wordstat?")
             audit["ready"] = False
+        price = values.get("price", "")
+        if price and not re.fullmatch(r"[1-9][0-9]{0,8}", price):
+            audit["errors"].append("Укажите подтверждённую цену целым числом от 1 до 999999999 ₽.")
+            audit["ready"] = False
+        previous = store.get("current", "brief")
+        old_price = (previous or {}).get("price")
+        if old_price and old_price != price:
+            old_money = r"(?<![0-9])" + r"\s*".join(re.escape(c) for c in old_price) + r"\s*(?:₽|руб)"
+            if any(re.search(old_money, values.get(k, ""), re.I) for k in ("benefit","links","callouts","niche")):
+                audit["errors"].append("В материалах осталась прежняя цена. Сверьте преимущество, продукт, уточнения и быстрые ссылки.")
+                audit["ready"] = False
         if audit["ready"]:
             draft = build(brief, **{k: values.get(k, "") for k in ("phrases", "benefit", "exclusions")})
             source = {key: values.get(key, "") for key in (*FIELDS, "phrases", "benefit", "exclusions")}
+            source["price"] = price
+            if price:
+                apply_price(draft, price)
             local = {k: values.get(k, "") for k in ("approved_limits", "candidate_limits", "segment_history", "rsya_terms", "rsya_sites", "rsya_interests", "links", "callouts", "share", "hours", "counter", "objective", "cpa", "confirmed")}
-            previous = store.get("current", "brief")
             changes = []
             if previous:
                 changed = {k for k,v in dict(source, region=region, **local).items() if previous.get(k,"") != v}
@@ -418,6 +438,8 @@ class Handler(BaseHTTPRequestHandler):
                     local["confirmed"] = values["confirmed"] = ""
                 if changed & {"geography","region","niche","phrases","exclusions","rsya_terms","rsya_sites","rsya_interests"}:
                     changes.append("Сверьте регион, спрос, минус-фразы, аудитории Поиска и РСЯ.")
+                if "price" in changed and (price or previous.get("price")):
+                    changes.append("Цена изменилась. Заново согласуйте объявления и изображения. Сверьте цену на сайте, в ссылках и уточнениях.")
                 if changed & {"website","benefit","niche","geography","links","callouts"}:
                     changes.append("Проверьте обещания в объявлениях, задания на креативы и посадочную страницу.")
                 if changed & {"budget","share","cpa","hours"}:
@@ -485,6 +507,9 @@ class Handler(BaseHTTPRequestHandler):
             draft = {"Полнота объявления": coverage(draft, local), **draft}
             preflight.prepare(draft, source, dict(local, region=region), site,
                               report if report.get("Версия") == version else {})
+            if price:
+                for task in draft["ТЗ на креативы"]:
+                    task["Цена"] = price + " ₽"
             layout = draft["Структура кампаний"] = assemble(draft)
             search_plan.preview(layout, source, region)
             for card in layout["Кампании"]:
