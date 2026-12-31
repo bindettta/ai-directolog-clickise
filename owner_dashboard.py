@@ -82,6 +82,7 @@ def render(login, token, rows, days, requested=False):
     html += f'<aside>{message}</aside>'
     from owner_history import signals
     history = signals(login)
+    html += account_audit(campaigns,stats,history)
     body, data = [], []
     for number,cid in enumerate(sorted(campaigns,key=lambda k:stats.get(k,(0,0,-1))[2],reverse=True),1):
         row = campaigns[cid]
@@ -101,3 +102,32 @@ def render(login, token, rows, days, requested=False):
     heads = ''.join(f'<th>{x}</th>' for x in ['Кампания · статус сейчас']+labels)
     return (html + f'<main><table><tr>{heads}</tr>{"".join(body)}</table></main>'
             '<small>Прочерк означает отсутствие данных или невозможность расчёта.</small></html>').encode()
+
+
+def account_audit(campaigns,stats,history):
+    checks=[]
+    for cid,row in campaigns.items():
+        name=escape(row['Name'])
+        if cid in history:
+            checks.append((0,0,f'{name} · проверить запись журнала — {escape(history[cid])}.'))
+        if not stats:
+            continue
+        if cid not in stats:
+            if row['State']=='ON':
+                checks.append((3,0,f'{name} · сейчас включена, за период нет строки. Сверить даты запуска и расписание.'))
+            continue
+        views,clicks,cost=stats[cid]
+        if clicks>views or (cost and not clicks):
+            checks.append((1,-cost,f'{name} · расход {cost:.2f}, показы {views}, клики {clicks}. Сверить выгрузку и модель оплаты.'))
+        elif views and not clicks:
+            checks.append((2,0,f'{name} · {views} показов без кликов. Проверить релевантность и площадки.'))
+        elif not views and row['State']=='ON':
+            checks.append((3,0,f'{name} · нет показов. Проверить сроки и ограничения.'))
+    if not stats:
+        checks.append((0,0,'Статистика недоступна или пуста. Не считать расход нулевым.'))
+    if not checks:
+        checks.append((4,0,'Явных расхождений в трафике нет. Сверить цену и качество заявок с CRM.'))
+    return ('<main><h2>Аудит кабинета</h2><p>Проверки по трафику и журналу решений. '
+            'Текущий статус кампании мог отличаться в выбранном периоде.</p><ol>'
+            + ''.join(f'<li>{text}</li>' for _,_,text in sorted(checks))
+            + '</ol><a href="/owner/client">Проверить экономику кампании</a></main>')

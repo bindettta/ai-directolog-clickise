@@ -151,10 +151,14 @@ def handle(h):
                 size=int(h.headers.get('Content-Length',0))
                 if not 0<size<=32768:
                     raise ValueError
-                data=dict(parse_qsl(h.rfile.read(size).decode(),keep_blank_values=True,max_num_fields=22))
+                data=dict(parse_qsl(h.rfile.read(size).decode(),keep_blank_values=True,max_num_fields=35))
+                if client and data.get('action')=='calculate':
+                    import decision_math
+                    result=decision_math.render(decision_math.calculate(data))
+                    return h.reply((f'<meta charset=utf-8><style>{STYLE}</style><a href="/owner/client?id={cid}">К карточке</a>'+result).encode())
                 if client and data.get('action')=='advice':
                     try:
-                        result=memory_advice.advice(db,cid,data)
+                        result=memory_advice.advice(db,cid,data,once=True)
                     except Exception:
                         result='<p>Совет не получен. Проверьте согласие, выбранные источники, отсутствие контактов, актуальность формы и доступ к модели. Повторный запрос может быть платным.</p>'
                     return h.reply((f'<meta charset=utf-8><style>{STYLE}</style><a href="/owner/client?id={cid}#memory">К памяти проекта</a><h1>Проверки для специалиста</h1>'+result).encode())

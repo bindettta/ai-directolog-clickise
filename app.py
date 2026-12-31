@@ -156,6 +156,18 @@ def preview(draft):
             f'<details><summary>Все данные черновика</summary>{details}</details></section>')
 
 
+def jury_example():
+    from decision_math import calculate
+    case=dict(before='8400',previous='12',spend='10500',current='10',limit='9000',
+              pending='1',revenue='42000',variable='27000',other='1500')
+    lines=calculate(case)
+    return ('<details><summary>Демо для жюри · проверка бюджета и окупаемости</summary>'
+            '<p>Учебная кампания. Выручка 42 000 ₽, переменные затраты 27 000 ₽, прочий маркетинг 1 500 ₽. Лимит Директа 9 000 ₽.</p>'
+            + ''.join('<p>'+esc(line)+'</p>' for line in lines)
+            + '<p>Сначала сверить перерасход. Через день проверить заявки в CRM. '
+              'Реклама не изменяется. <a href="/insights#report">Подготовить отчёт</a></p></details>')
+
+
 def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=False, services=()) -> bytes:
     extra = extra or {}
     account = extra.get("account", "demo")
@@ -203,6 +215,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <style>.result{{overflow-wrap:anywhere}}article{{background:white;padding:16px;border-radius:10px}}article h3{{color:#174c95;margin:6px 0}}.result summary{{cursor:pointer;padding:16px 0}}body{{font:16px system-ui;max-width:820px;margin:40px auto;padding:0 20px;background:#f7f7f5}}main{{background:#fff;padding:28px;border:1px solid #ddd;border-radius:14px}}h1{{margin-top:0}}.grid{{display:grid;grid-template-columns:1fr 1fr;gap:14px}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}.grid>*{{min-width:0}}label{{display:flex;flex-direction:column;gap:6px;margin-top:14px;font-weight:600}}input,textarea{{font:inherit;padding:10px;border:1px solid #bbb;border-radius:8px}}textarea{{min-height:70px}}button{{margin-top:18px;padding:11px 18px;background:#1f6feb;color:#fff;border:0;border-radius:8px;font-weight:700}}.result{{margin-top:24px;padding:18px;background:#eef4ff;border-radius:10px}}@media(max-width:650px){{.grid{{display:block}}}}</style>
 <main><h1>AI-директолог</h1><p>Локальный черновик • Без запуска рекламы</p>
 <p><a href="/insights#report" target="_blank" rel="noopener">Отчёт собственнику</a> · <a href="/insights#reviews" target="_blank" rel="noopener">Анализ отзывов</a></p>
+{jury_example() if jury else ""}
 {xlsx_audit.form(not jury)}
 <form method="get" action="/"><label>Кабинет Директа · demo работает без доступа<select name="account">{choices}</select></label>
 <label>Проект<input name="project" maxlength="60" required value="{esc(project)}"></label>
