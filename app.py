@@ -138,7 +138,13 @@ def preview(draft):
     items = "".join(f"<li>{esc(issue)}</li>" for issue in issues)
     details = "".join(f"<h3>{esc(k)}</h3><pre>{esc(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, indent=2))}</pre>"
                       for k, v in draft.items())
-    return (f'<section class="result"><h2>Предпросмотр кампании</h2>'
+    changes = draft.get("После изменения брифа", [])
+    reminder = ("<aside><b>После изменения брифа</b><ul>" +
+                "".join(f"<li>{esc(note)}</li>" for note in changes) + "</ul></aside>") if changes else ""
+    packets = [card["Канал"] for card in draft["Структура кампаний"]["Кампании"]
+               if card.get("Пакет Поиска для проверки") or card.get("Пакет РСЯ для проверки")]
+    return (f'<section class="result" id="preview"><h2>Предпросмотр кампании</h2>{reminder}'
+            f'<p>Локальные пакеты для проверки · {", ".join(packets) or "нет"}. Открытых вопросов · {len(checks["Открытые вопросы"])}. Отправки в Директ нет.</p>'
             f'<strong>{esc(draft["Проект"])} · {esc(draft["Регион"])}</strong>'
             f'<p>Спрос · {esc(draft["Срочность спроса"]["Категория"])}</p>'
             f'<p>На неделю · {budget}</p><p>{esc(checks["Статус"])}</p>'
@@ -156,12 +162,23 @@ def preview(draft):
             f'<details><summary>Все данные черновика</summary>{details}</details></section>')
 
 
+def jury_sample():
+    import secrets
+    return dict(account="demo", project="Демо-"+secrets.token_hex(5), niche="ремонт велосипедов",
+                website="https://example.test", geography="Новороссийск", goal="заявки",
+                budget="10000", lead_definition="заявка с телефоном", share="60", region="970",
+                phrases="ремонт велосипедов\nремонт велосипедов цена", rsya_terms="велосипеды")
+
+
 def jury_example():
     from decision_math import calculate
     case=dict(before='8400',previous='12',spend='10500',current='10',limit='9000',
               pending='1',revenue='42000',variable='27000',other='1500')
     lines=calculate(case)
-    return ('<details><summary>Демо для жюри · проверка бюджета и окупаемости</summary>'
+    inputs = "".join(f'<input type="hidden" name="{key}" value="{esc(value)}">' for key,value in jury_sample().items())
+    return (f'<form method="post" action="/#preview" target="_blank" rel="noopener">{inputs}'
+            '<button>Открыть пример Поиска и РСЯ в новой вкладке</button></form>'
+            '<details><summary>Демо для жюри · проверка бюджета и окупаемости</summary>'
             '<p>Учебная кампания. Выручка 42 000 ₽, переменные затраты 27 000 ₽, прочий маркетинг 1 500 ₽. Лимит Директа 9 000 ₽.</p>'
             + ''.join('<p>'+esc(line)+'</p>' for line in lines)
             + '<p>Сначала сверить перерасход. Через день проверить заявки в CRM. '
@@ -359,6 +376,7 @@ class Handler(BaseHTTPRequestHandler):
                 note = "Чтение не подтверждено. Проверьте выбор кабинета и доступ OAuth."
             return self.reply(render(brief, "<section class='result'>" + note + "</section>", values))
         controls = ""
+        store.put("current", "empty_ticket", None)
         audit = audit_brief(brief)
         region = values.get("region", "")
         if self.path == "/demand" and not re.fullmatch("[1-9][0-9]{0,9}", region):
@@ -368,13 +386,27 @@ class Handler(BaseHTTPRequestHandler):
             draft = build(brief, **{k: values.get(k, "") for k in ("phrases", "benefit", "exclusions")})
             source = {key: values.get(key, "") for key in (*FIELDS, "phrases", "benefit", "exclusions")}
             local = {k: values.get(k, "") for k in ("approved_limits", "candidate_limits", "segment_history", "rsya_terms", "rsya_sites", "rsya_interests", "links", "callouts", "share", "hours", "counter", "objective", "cpa", "confirmed")}
+            previous = store.get("current", "brief")
+            changes = []
+            if previous:
+                changed = {k for k,v in dict(source, region=region, **local).items() if previous.get(k,"") != v}
+                if changed & {"counter","objective","website","goal","lead_definition","niche"}:
+                    changes.append("Сверьте счётчик, цель, определение заявки и статистику. Подтверждение цели нужно обновить.")
+                    local["confirmed"] = values["confirmed"] = ""
+                if changed & {"geography","region","niche","phrases","exclusions","rsya_terms","rsya_sites","rsya_interests"}:
+                    changes.append("Сверьте регион, спрос, минус-фразы, аудитории Поиска и РСЯ.")
+                if changed & {"website","benefit","niche","geography","links","callouts"}:
+                    changes.append("Проверьте обещания в объявлениях, задания на креативы и посадочную страницу.")
+                if changed & {"budget","share","cpa","hours"}:
+                    changes.append("Повторно согласуйте распределение бюджета, расписание и стратегию.")
+                if changed and not changes:
+                    changes.append("Повторно проверьте настройки проекта перед согласованием.")
             draft["Расширения для всех вариантов · на проверку"] = extensions({**source, **local})
             draft["Версия брифа"] = revision(dict(source, region=region, account=account, project=project, **local))
             draft["ID региона Wordstat"] = region or "не задан"
             version = draft["Версия брифа"]
             draft["Кабинет Директа"] = account
             draft["Проект"] = project
-            store.put("current", "empty_ticket", None)
             store.put("current", "brief", {**source, **local, "region": region})
             demand_id = revision([account, project, brief.niche, brief.geography, region])
             try:
@@ -440,6 +472,8 @@ class Handler(BaseHTTPRequestHandler):
                         layout["Проверить"].append(str(exc))
             draft["Перед запуском"]["Открытые вопросы"].extend(layout["Проверить"])
             draft["Перед запуском"]["Версия материалов"] = revision([draft["Перед запуском"]["Версия материалов"], layout])
+            if changes:
+                draft["После изменения брифа"] = changes
             if self.path == "/export":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -453,6 +487,11 @@ class Handler(BaseHTTPRequestHandler):
             if notice:
                 result = f'<p role="status">{esc(notice)}</p>' + result
         else:
+            if self.path == "/export":
+                self.send_response(422)
+                self.send_header("Content-Type","application/json; charset=utf-8")
+                self.end_headers()
+                return self.wfile.write(json.dumps({"error":"Проверьте бриф", "missing":audit["missing"], "errors":audit["errors"]},ensure_ascii=False).encode())
             result = "<section class='result'><h2>Проверьте бриф</h2>" + "<br>".join(esc(q) for q in [QUESTIONS[k] for k in FIELDS if not getattr(brief, k).strip()] + audit["errors"]) + "</section>"
         self.reply(render(brief, result, values, controls, jury=self.jury, services=self.services))
 

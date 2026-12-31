@@ -13,6 +13,12 @@ class Decisions(unittest.TestCase):
         self.assertNotIn("снижение", diagnose(1200, 100, 10, True, False, **opts))
         self.assertIn("атрибуцию", diagnose(100, 100, 101, True, False, **opts))
 
+    def test_single_lead(self):
+        for spend in (50,200):
+            note = diagnose(spend,100,1,True,True,stable=True,verified=True,clicks=2,manual=True)
+            self.assertIn("Одна заявка",note)
+            self.assertNotIn("роста",note)
+
     def test_conflicts(self):
         r = {"№ Кампании":"1", "Поисковый запрос":"вакансии", "Расход, ₽":"200", "Клики":"5", "Конверсии":"0"}
         self.assertIn("Кандидат", report("ремонт", [r])[0][-1])

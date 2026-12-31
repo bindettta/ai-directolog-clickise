@@ -15,6 +15,14 @@ class Transfer(TestCase):
             populate(api, 1, self.groups, Mock())
         self.assertEqual(api.http.post.call_count, 2)
 
+    def test_same_project_different_accounts(self):
+        with TemporaryDirectory() as folder, patch.dict("os.environ", CLICKISE_DATA=folder, CLICKISE_LOGINS="one,two,three"):
+            stores = [d.Project(login, "same") for login in ("one","two","three")]
+            for index, store in enumerate(stores):
+                store.put("current","brief",dict(niche=index))
+                store.reserve("network-1")
+            self.assertEqual([s.get("current","brief")["niche"] for s in stores],[0,1,2])
+
     def test_private_flow(self):
         with TemporaryDirectory() as folder, patch.dict("os.environ", CLICKISE_DATA=folder,
                 CLICKISE_LOGINS="trial", CLICKISE_EMPTY_DRAFT_LOGIN="trial",

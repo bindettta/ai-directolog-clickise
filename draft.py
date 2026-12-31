@@ -86,6 +86,8 @@ def diagnose(spend, cpa, leads, mature, approved, *, stable=False, verified=Fals
             return summary + "Сверить расходы, повторные цели и атрибуцию."
         if not (mature and verified and stable):
             return summary + "Сохранить настройки. Проверить качество лидов, срок квалификации и устойчивость результата."
+        if leads == 1 and spend != cpa:
+            return summary + "Одна заявка. Сверить качество и собрать больше данных в пределах лимита. Бюджет и ставки пока не менять."
         if spend == cpa * leads:
             return summary + "Цель достигнута. Сохранить настройки."
         if spend < cpa * leads:

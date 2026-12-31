@@ -47,6 +47,11 @@ class JuryTest(unittest.TestCase):
                 self.assertEqual(request("/export", "", auth="wrong")[0], 401)
                 status, page = request("/")
                 self.assertEqual(status, 200)
+                sample = re.search(r'<form [^>]+action="/#preview".*?</form>',page.decode(),re.S)[0]
+                fields = dict(re.findall(r'name="(\w+)" value="([^"]*)"',sample))
+                status,demo = request("/",urlencode(fields))
+                self.assertEqual(status,200)
+                self.assertIn("Локальные пакеты для проверки · Поиск, РСЯ".encode(),demo)
                 self.assertNotIn(b"private", page)
                 self.assertNotIn(b"/suggest", page)
                 self.assertEqual(request("/?account=private")[0], 400)
@@ -68,6 +73,15 @@ class JuryTest(unittest.TestCase):
                 self.assertEqual([x["Условия"] for x in network], [["bike"], ["sport"]])
                 self.assertIn("rsya_", network[0]["Ссылка"])
                 self.assertEqual(request("/empty", "mode=search")[0], 403)
+                self.assertEqual(request("/export","project=bad")[0],422)
+                base = body + "&region=970&share=60&rsya_terms=service&counter=100&objective=200&cpa=300&confirmed=" + urlencode({"x":"да"})[2:]
+                first = json.loads(request("/export",base+"&project=A")[1])
+                second = json.loads(request("/export",base.replace("objective=200","objective=300")+"&project=A")[1])
+                self.assertNotEqual(first["Версия брифа"],second["Версия брифа"])
+                self.assertIn("Максимум конверсий", first["Настройки для согласования"]["Стратегия для обсуждения"])
+                self.assertIn("Подтвердить цель", second["Настройки для согласования"]["Стратегия для обсуждения"])
+                self.assertIn("Подтверждение цели",str(second["После изменения брифа"]))
+                self.assertNotIn("После изменения брифа",json.loads(request("/export",base+"&project=B")[1]))
                 self.assertEqual(os.listdir(folder), [])
                 server.public_host = "jury.example.test"
                 headers = dict(host=server.public_host, origin="https://jury.example.test")
@@ -105,6 +119,9 @@ class JuryTest(unittest.TestCase):
                     self.assertEqual(result["Выбранное объявление"], ad)
                     request("/suggest", selected, **headers)
                     api.assert_called_once()
+                    changed = json.loads(request("/export",selected+"&benefit=New",**headers)[1])
+                    self.assertNotIn("Выбранное объявление",changed)
+                    self.assertIn("креативы",str(changed["После изменения брифа"]))
             finally:
                 server.shutdown()
                 thread.join(3)

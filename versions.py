@@ -24,6 +24,12 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelector('.result')?.remove();
   }
   form.addEventListener('input', invalidate);
+  for (const key of ['niche','website','goal','lead_definition','counter','objective']) {
+    form.elements[key].addEventListener('input', () => {
+      form.elements.confirmed.value = '';
+      notice.textContent = 'Проверьте цель и статистику повторно.';
+    });
+  }
   const geo = form.elements.geography, region = form.elements.region;
   geo.oninput = () => {region.value = '';};
   for (const field of [geo, region, form.elements.niche]) {
@@ -48,6 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const field of form.elements) if (field.name && !['account','project','choice_id','choice'].includes(field.name)) field.value = saved[field.name] || '';
     form.querySelectorAll('details:has(.term),select[name=choice],input[name=choice_id]').forEach(e=>e.remove());
     invalidate();
+    form.elements.confirmed.value = '';
     notice.textContent = 'Версия восстановлена. Соберите черновик заново.';
   };
   try {refresh();} catch {notice.textContent = 'Хранилище браузера недоступно';}
