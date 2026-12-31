@@ -29,7 +29,7 @@ def form(store, draft):
     if groups and account == os.getenv("CLICKISE_SEARCH_DRAFT_LOGIN"):
         extra = f"""<fieldset><legend>Вместо пустого черновика</legend>
         <p>Групп {len(groups)}, фраз {sum(len(g["Keywords"]) for g in groups)},
-        объявлений {sum(len(g["TextAds"]) for g in groups)}. Без кандидата ИИ, расширений,
+        объявлений {sum(len(g["TextAds"]) for g in groups)}. С проверенными расширениями из пакета. Без кандидата ИИ,
         настройки бюджета, модерации и запуска. Сверьте регион, исключения и ссылки в JSON.</p>
         <button name="mode" value="search">Создать и заполнить черновик Поиска</button></fieldset>"""
     store.put("current", "empty_ticket", [ticket, name, start, version, groups])
@@ -60,6 +60,9 @@ def submit(values):
         raise ValueError
     if not ticket or values["ticket"] != ticket or values["confirm"] != name:
         raise ValueError
+    state = store.get("current","control")
+    if state and (state["version"] != version or state["status"] != "Согласовано"):
+        raise ValueError("Передача остановлена")
     store.claim("empty_ticket", approval)
     if store.get("current", "empty_pending"):
         return "Неизвестен результат предыдущей записи. Сначала сверьте кабинет вручную."
@@ -76,6 +79,8 @@ def submit(values):
                 store.put(version, f"transfer_{service}_{pos}", ids)
             store.put(version, "transfer_campaign", result["created"]["Id"])
             message += " " + populate(api, result["created"]["Id"], groups, record)
+            from moderation import register
+            register(store, version, result["created"]["Id"], name, groups, "transfer_Ads_")
     else:
         return "Не удалось подтвердить результат. Проверьте кабинет вручную."
     store.put(version, "empty_result", message)

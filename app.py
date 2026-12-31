@@ -3,6 +3,10 @@
 import json
 import re
 import direct_review
+import moderation
+import launch_flow
+from pathlib import Path
+VIDEO_STUDIO = Path(__file__).with_name("video_studio.html").read_text()
 import performance
 import monthly
 import insights
@@ -100,6 +104,9 @@ def creative_form(packet, draft):
     ad = draft.get("Выбранное объявление") or next(iter(variants), {})
     prompt = (f'Квадратная реклама РСЯ. Продукт — {task["Продукт"][:180]}. Регион — {str(region)[:80]}. '
               f'Аудитория — {audience}. {task["Сюжет"]}. Цель — {str(task["Призыв"])[:100]}. ')
+    for label in ("Бренд","Преимущество","Аудитория","Условия"):
+        if task.get(label):
+            prompt += f'{label} — {task[label][:120]}. '
     if task.get("Цена"):
         prompt += f'Подтверждённая цена — {task["Цена"]}. Не печатай её на фото. '
     if ad:
@@ -218,7 +225,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
     choices = "".join(f'<option {"selected" if x == account else ""}>{esc(x)}</option>'
                       for x in projects.profiles())
     options = "".join(f'<label>{label}<textarea name="{key}">{esc(extra.get(key, ""))}</textarea></label>'
-                      for key, label in [("phrases", "Фразы по одной на строку"), ("exclusions", "Минус-фразы по одной на строку"), ("benefit", "Подтверждённое преимущество"),
+                      for key, label in [*launch_flow.FIELDS, ("phrases", "Фразы по одной на строку"), ("exclusions", "Минус-фразы по одной на строку"), ("benefit", "Подтверждённое преимущество"),
                          ("price", "Подтверждённая цена услуги, ₽ · целое число для всех групп. Оставьте пустым при разных тарифах"),
                          ("links", "Быстрые ссылки, до 8 строк. Заголовок | Описание | URL"),
                          ("callouts", "Уточнения по одному на строку, до 25 символов"),
@@ -267,17 +274,19 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <button>Открыть проект</button></form>
 <p>Открыто: <strong>{esc(account)} / {esc(project)}</strong>. При переключении сначала сохраните изменения. Используйте обезличенные данные. Материалы хранятся локально.</p>
 {"" if jury else performance.form(account)}
-<form id="campaign" method="post" action="/">
+<p><a href="#studio">Собрать видеокреатив РСЯ из брифа ↓</a></p><form id="campaign" method="post" action="/">
 <input type="hidden" name="account" value="{esc(account)}"><input type="hidden" name="project" value="{esc(project)}">
 
 <div class="grid">{fields}</div>{textareas}{options}
 <label>ID региона Яндекса для Wordstat (сверьте с географией)<input name="region" inputmode="numeric" value="{esc(extra.get('region',''))}"></label>
-{CONTROLS}{controls}<br><button formnovalidate>Проверить бриф</button>
+<label><input type=checkbox name=geo_checked value=yes> Сверил ID города вне локального справочника с Директом</label>
+{launch_flow.TIMER}{CONTROLS}{controls}<br><button formnovalidate>Проверить бриф</button>
 <button>Собрать черновик</button><button formaction="/export">Скачать локальный черновик JSON</button>
 {external}</form>
 <form method="post" action="/client-workflow" {'hidden' if jury else ''}>
 <input type="hidden" name="account" value="{esc(account)}"><input type="hidden" name="project" value="{esc(project)}">
 <button>Пошаговый бриф и отчёт собственнику</button></form><p><a href="/rsya-frames" target="_blank" rel="noopener">РСЯ · Подготовить фото в четырёх форматах</a></p>{result}
+{VIDEO_STUDIO}
 {monthly.FORM}<hr><h2>Проверка одного теста</h2><p>Введите данные за один период. Рекомендации не меняют кабинет.</p>
 <form method="post" action="/check"><div class="grid">
 <label>Расход, ₽<input type="number" min="0" name="spend" required></label>
@@ -351,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/client-workflow":
             import client_workflow
             return client_workflow.handle(self)
-        if self.path not in ("/", "/empty", "/monthly", "/performance", "/audit", "/audit-ai", "/verify", "/export", "/check", "/suggest", "/demand", "/pagespeed", "/landing"):
+        if self.path not in ("/", "/empty", "/moderation", "/monthly", "/performance", "/audit", "/audit-ai", "/verify", "/export", "/check", "/suggest", "/demand", "/pagespeed", "/landing"):
             return self.send_error(404)
         if (self.jury or self.path != "/check") and not self.valid_origin(post=True):
             return self.send_error(403)
@@ -364,17 +373,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_error(413)
                 status, result = xlsx_audit.upload(self.headers, self.rfile.read(length), ai=self.path == "/audit-ai")
                 return self.reply(result, status)
-            if not 0 < length <= 32768:
+            if not 0 < length <= 131072:
                 return self.send_error(413)
-            data = parse_qs(self.rfile.read(length).decode(), max_num_fields=48)
+            data = parse_qs(self.rfile.read(length).decode(), max_num_fields=64)
             values = {k: v[0].strip() for k, v in data.items()}
             if any(len(v) > 4000 or len(v.splitlines()) > 100 for v in values.values()):
                 return self.send_error(413)
-            if self.path == "/empty":
+            if self.path in ("/empty","/moderation"):
                 if self.jury:
                     return self.send_error(403)
                 try:
-                    note = direct_review.submit(values)
+                    note = moderation.submit(values) if self.path=="/moderation" else direct_review.submit(values)
                 except (KeyError, ValueError, RuntimeError, OSError, TypeError, IndexError):
                     return self.reply("Проверьте подтверждение и состояние кабинета перед повтором.".encode(), 409)
                 return self.reply(('<meta charset="utf-8">'+esc(note)).encode())
@@ -429,16 +438,23 @@ class Handler(BaseHTTPRequestHandler):
         previous = store.get("current", "brief")
         old_price = (previous or {}).get("price")
         if old_price and old_price != price:
-            old_money = r"(?<![0-9])" + r"\s*".join(re.escape(c) for c in old_price) + r"\s*(?:₽|руб)"
-            if any(re.search(old_money, values.get(k, ""), re.I) for k in ("benefit","links","callouts","niche")):
+            old_money = r"(?<![0-9])" + r"\s*".join(re.escape(c) for c in old_price) + r"(?:[.,]00)?\s*(?:₽|руб|р(?![а-яё])|RUB)"
+            if any(re.search(old_money, values.get(k, ""), re.I) for k in ("benefit","links","callouts","niche","brand","custom","materials")):
                 audit["errors"].append("В материалах осталась прежняя цена. Сверьте преимущество, продукт, уточнения и быстрые ссылки.")
                 audit["ready"] = False
+        if not audit["ready"]:
+            current = store.get("current","control")
+            if current:
+                current["status"]="Повторная проверка"
+                store.put("current","control",current)
         if audit["ready"]:
             draft = build(brief, **{k: values.get(k, "") for k in ("phrases", "benefit", "exclusions")})
             source = {key: values.get(key, "") for key in (*FIELDS, "phrases", "benefit", "exclusions")}
+            source.update({k:values.get(k,"") for k,_ in launch_flow.FIELDS})
             source["price"] = price
             if price:
                 apply_price(draft, price)
+            launch_flow.enrich(draft,source)
             local = {k: values.get(k, "") for k in ("approved_limits", "candidate_limits", "segment_history", "rsya_terms", "rsya_sites", "rsya_interests", "links", "callouts", "share", "hours", "counter", "objective", "cpa", "confirmed")}
             changes = []
             if previous:
@@ -448,6 +464,8 @@ class Handler(BaseHTTPRequestHandler):
                     local["confirmed"] = values["confirmed"] = ""
                 if changed & {"geography","region","niche","phrases","exclusions","rsya_terms","rsya_sites","rsya_interests"}:
                     changes.append("Сверьте регион, спрос, минус-фразы, аудитории Поиска и РСЯ.")
+                if changed & {"brand","materials","custom","audience"}:
+                    changes.append("Проверьте фирменный стиль, аудитории и обновлённые задания. Согласуйте макеты повторно.")
                 if "price" in changed and (price or previous.get("price")):
                     changes.append("Цена изменилась. Заново согласуйте объявления и изображения. Сверьте цену на сайте, в ссылках и уточнениях.")
                 if changed & {"website","benefit","niche","geography","links","callouts"}:
@@ -520,16 +538,37 @@ class Handler(BaseHTTPRequestHandler):
             if price:
                 for task in draft["ТЗ на креативы"]:
                     task["Цена"] = price + " ₽"
+            for task in draft["ТЗ на креативы"]:
+                task["Преимущество"] = source["benefit"]
+                task["Бренд"] = source["brand"]
+                task["Материалы"] = source["materials"]
+                task["Условия"] = source["custom"]
+                task["Аудитория"] = source["audience"]
             layout = draft["Структура кампаний"] = assemble(draft)
-            search_plan.preview(layout, source, region)
+            geo_issue = launch_flow.region_error(brief.geography,region)
+            if geo_issue and "вне локального" in geo_issue and values.get("geo_checked")=="yes":
+                geo_issue = ""
+            if geo_issue:
+                layout["Проверить"].append(geo_issue)
+            else:
+                search_plan.preview(layout, source, region)
             for card in layout["Кампании"]:
-                if card["Канал"] == "РСЯ":
+                if card["Канал"] == "РСЯ" and not geo_issue:
                     try:
                         card["Пакет РСЯ для проверки"] = network_review(card, source["website"], region)
                     except ValueError as exc:
                         layout["Проверить"].append(str(exc))
             draft["Перед запуском"]["Открытые вопросы"].extend(layout["Проверить"])
             draft["Перед запуском"]["Версия материалов"] = revision([draft["Перед запуском"]["Версия материалов"], layout])
+            state, journal = launch_flow.controls(store, draft["Перед запуском"]["Версия материалов"],
+                int(re.sub(r"\D","",brief.budget)),values,changes)
+            if geo_issue or not region:
+                state["status"]="Сверить регион"
+            state["split"]=draft["Настройки для согласования"]["Бюджет на неделю, ₽"]
+            store.put("current","control",state)
+            store.put(state["version"],"reviewed_network",next((c for c in layout["Кампании"] if c["Канал"]=="РСЯ"),None))
+            draft["Контроль передачи"] = state
+            draft["Журнал ручной работы"] = journal
             if changes:
                 draft["После изменения брифа"] = changes
             if self.path == "/export":
@@ -538,9 +577,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Disposition", "attachment; filename=campaign.json")
                 self.end_headers()
                 return self.wfile.write(json.dumps(draft, ensure_ascii=False, indent=2).encode())
-            result = preview(draft)
-            if not self.jury:
+            result = launch_flow.panel(state,journal) + preview(draft)
+            if not self.jury and not geo_issue and state["status"]=="Согласовано":
                 result += direct_review.form(store, draft)
+            if not self.jury:
+                result += moderation.form(store)
             notice = draft.get("Ошибка сервиса") or draft.get("Сервис")
             if notice:
                 result = f'<p role="status">{esc(notice)}</p>' + result

@@ -85,7 +85,7 @@ h1,h2{{line-height:1.2;margin:8px 0 16px}}.grid{{display:grid;grid-template-colu
 .grid div,aside{{background:#eff6f4;border-radius:12px;padding:14px}}aside{{margin-top:16px;border-left:5px solid #efae35}}
 button,select,input{{width:100%;font:inherit;border:1px solid #acc7c3;border-radius:10px;padding:11px;margin:5px 0 14px}}
 button{{cursor:pointer;margin-bottom:0;font-weight:650}}a{{color:#076460}}img{{width:100%;border-radius:10px}}summary{{cursor:pointer}}
-</style><a href="/">← Полный бриф</a><header>CLICKISE · ДЕМО ДЛЯ ЖЮРИ<h1>Что изменится, если поднять цену?</h1>
+</style><a href="/">← Полный бриф</a> · <a href="/#studio">Редактор видео</a><header>CLICKISE · ДЕМО ДЛЯ ЖЮРИ<h1>Что изменится, если поднять цену?</h1>
 Выберите бизнес и пересчитайте кампанию. Учебные данные, без записи в Директ и без платных запросов.</header>
 <form method=get action="/demo#result"><section><div class=grid><label>Бизнес<select name=case>{choices}</select></label>
 <label>Новая цена услуги, ₽<input type=number min=1 max=999999999 name=price required value={price}></label>
@@ -106,4 +106,5 @@ button{{cursor:pointer;margin-bottom:0;font-weight:650}}a{{color:#076460}}img{{w
 <div class=grid>{gallery}</div><p><a href="/rsya-frames" target="_blank" rel="noopener">Проверить кадрирование и площадь текста ↗</a></p></section>
 <section><small>04 / КОНТРОЛЬ БЮДЖЕТА</small><h2>Стоимость заявки и лимит</h2>
 {''.join('<p>'+escape(line)+'</p>' for line in totals)}<aside>{escape(diagnosis)}</aside>
+<h3>Проверить автостоп и журнал</h3><p>В полном брифе откройте пример Поиска и РСЯ, включите автостоп и внесите расход 10 500 ₽. При лимите 10 000 ₽ проверьте блокировку передачи и историю действий.</p>
 <p><a href="#">Изменить условия ↑</a> · <a href="/insights#report">Открыть отчёты</a></p></section></html>""".encode()

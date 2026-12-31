@@ -23,13 +23,14 @@ def assemble(draft):
         for source in draft["Сегменты по намерению · гипотезы"]:
             name = source["Сегмент"]
             terms = source["Фразы"]
-            ads = [{k: ad[k] for k in ("Заголовок", "Текст")}
+            ads = [{k: ad[k] for k in ("Заголовок", "Текст", "Дополнительный заголовок") if ad.get(k)}
                    for ad in draft["Варианты объявлений"]
                    if ad["Сегмент"] == name and set(ad["Запросы"]) == set(terms)]
             if not ads or not terms:
                 issues.append(f"Проверить фразы и объявления группы «{name}».")
             extensions = draft.get("Расширения для всех вариантов · на проверку", {})
             groups.append({"Название":name, "Фразы":terms, "Варианты":ads,
+                           "Путь": extensions.get("Отображаемый путь","").split(" · ")[0],
                            "Быстрые ссылки": extensions.get("Быстрые ссылки", []),
                            "Уточнения": extensions.get("Уточнения", []),
                            "Параметры URL": tracking_params("Поиск"),

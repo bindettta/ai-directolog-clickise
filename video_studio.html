@@ -1,0 +1,171 @@
+<section id="studio" style="background:white;padding:18px;border-radius:16px;margin:18px auto">
+<h2>Видеокреатив РСЯ</h2>
+<p>Локальный шаблон · 8 секунд без звука. Используйте свои фотографии, видео и логотип. Файлы остаются в браузере. Для повторной сборки выберите их заново.</p>
+<div class="grid">
+<label>Фото или видео продукта<input type=file id="visual" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"></label>
+<label>Логотип PNG или JPEG<input type=file id="badge" accept="image/png,image/jpeg"></label>
+<label>Цвет бренда<input type=color id="tint" value="#08605c" style="height:46px"></label>
+<label>Шрифт<select id="typeface"><option>Arial</option><option>Georgia</option><option>Verdana</option></select></label>
+<label>Файл шрифта<input type=file id="fontfile" accept=".woff2,.ttf,.otf"></label>
+<label>Формат<select id="aspect"><option>1:1</option><option>16:9</option><option>9:16</option></select></label>
+<label>Заголовок<input id="headline" maxlength=56></label><label>Предложение<input id="offer" maxlength=81></label>
+</div>
+<button type=button id="briefToVideo">Взять текст и цвет из брифа</button>
+<button type=button id="sampleMovie">Заполнить учебный пример</button>
+<canvas id="film" style="display:block;width:100%;max-width:480px;margin:16px auto"></canvas>
+<button type=button id="shoot">Собрать ролик</button>
+<p id="progressVideo" role=status>Проверьте читаемость, обрезку и права на материалы.</p>
+<a id="clip" download="rsya.webm" hidden>Скачать видео</a>
+<video id="watch" hidden controls playsinline style="max-width:100%;max-height:460px"></video>
+<script>
+(()=>{
+const id=x=>document.getElementById(x), form=id('campaign'), c=id('film'),ctx=c.getContext('2d'),
+ msg=id('progressVideo'),out=id('clip'),watch=id('watch'), studio=id('studio');
+let media,logo,font,active=false,url;
+function draw(t=0){
+ const w=c.width,h=c.height;
+ ctx.fillStyle=id('tint').value;ctx.fillRect(0,0,w,h);
+ if(media){
+  const W=media.videoWidth||media.naturalWidth,H=media.videoHeight||media.naturalHeight;
+  const scale=Math.max(w/W,h*.8/H);
+  ctx.save();ctx.beginPath();ctx.rect(0,0,w,h*.8);ctx.clip();
+  ctx.drawImage(media,(w-W*scale)/2,(h*.8-H*scale)/2,W*scale,H*scale);ctx.restore();
+ }else{
+  ctx.fillStyle='#132237';ctx.fillRect(0,0,w,.8*h);
+  for(let i=0;i<5;i++){
+   ctx.beginPath();ctx.arc(w*(.1+.2*i),(.38+.09*Math.sin(t*1.3+i))*h,.12*w,0,Math.PI*2);
+   ctx.fillStyle=id('tint').value;ctx.fill();
+  }
+ }
+ if(logo){
+  const k=Math.min(w*.16/logo.width,h*.105/logo.height);
+  ctx.drawImage(logo,.04*w,.04*h,k*logo.width,k*logo.height);
+ }
+ const text=(t<4?id('headline').value:id('offer').value)||id('headline').value;
+ const words=text.trim().split(/\s+/);
+ const family=font?'BrandVideo':id('typeface').value;
+ let size=Math.min(h*.074,w*.089),lines;
+ do{
+  ctx.font='bold '+size+'px '+family;lines=[''];
+  for(const word of words){
+   const line=(lines.at(-1)+' '+word).trim();
+   if(ctx.measureText(line).width>w*.91&&lines.at(-1)) lines.push(word);
+   else lines[lines.length-1]=line;
+  }
+  if(lines.length*size*1.12<=h*.17&&lines.every(v=>ctx.measureText(v).width<=w*.91))break;
+  size-=2;
+ }while(size>6);
+ ctx.textAlign='center';ctx.textBaseline='middle';
+ const [r,g,b]=id('tint').value.slice(1).match(/../g).map(x=>parseInt(x,16));
+ ctx.fillStyle=.299*r+.587*g+.114*b>145?'#091b25':'white';
+ lines.forEach((v,i)=>ctx.fillText(v,w/2,h*.9+(i-(lines.length-1)/2)*size*1.12));
+ ctx.fillStyle='#ffffffaa';ctx.fillRect(0,h-6,w*t/8,6)
+}
+function preview(){
+ if(active)return;
+ const [a,b]=id('aspect').value.split(':').map(Number);
+ c.width=a>b?1920:1080;c.height=a<b?1920:1080;
+ draw();out.hidden=watch.hidden=true;watch.pause();
+}
+function fromBrief(){
+ const field=k=>form.elements.namedItem(k)?.value.trim()||'';
+ id('headline').value=field('niche').slice(0,56);
+ id('offer').value=[field('price')?field('price')+' ₽':'',field('benefit')||field('goal')].filter(Boolean).join(' · ').slice(0,81);
+ const color=field('brand').match(/#[a-f0-9]{6}/i);
+ if(color)id('tint').value=color[0];preview()
+}
+id('briefToVideo').onclick=fromBrief;fromBrief();
+id('sampleMovie').onclick=()=>{
+ id('headline').value='Веломастерская';id('offer').value='Запишитесь в мастерскую';
+ id('tint').value='#e2b134';preview();
+};
+if(!id('headline').value){
+ id('headline').placeholder='Например, ремонт велосипедов';
+ id('offer').placeholder='Например, диагностика в мастерской';
+}
+for(const k of ['headline','offer','aspect','tint','typeface'])id(k).oninput=preview;
+for(const k of ['badge','visual','fontfile'])id(k).onchange=async e=>{
+ const file=e.target.files[0];
+ if(k==='badge')logo=null;else if(k==='visual')media=null;else font=null;
+ preview();if(!file)return;
+ const src=URL.createObjectURL(file);
+ try{
+  if(file.size>100000000)throw Error();
+  if(k==='fontfile'){const face=await new FontFace('BrandVideo',await file.arrayBuffer()).load();document.fonts.add(face);font=face}
+  else if(k==='visual'&&file.type.startsWith('video/')){
+   const v=document.createElement('video');v.muted=true;v.loop=true;v.playsInline=true;
+   await new Promise((ok,bad)=>{v.onloadeddata=ok;v.onerror=bad;v.src=src});media=v;
+  }else{
+   const im=new Image();im.src=src;await im.decode();if(k==='badge')logo=im;else media=im;
+  }
+  preview();msg.textContent='Материал добавлен'
+ }catch{msg.textContent='Не удалось прочитать файл. Проверьте формат и размер до 100 МБ.'}
+ finally{URL.revokeObjectURL(src)}
+};
+// EBML with a single VP8 track, millisecond time base and one eight-second cluster.
+function mux(frames){
+ const bytes=(...v)=>Uint8Array.of(...v);
+ const text=s=>new TextEncoder().encode(s);
+ function tag(id,...parts){
+  const n=parts.reduce((s,p)=>s+p.size,0);
+  if(n>=0xfffffff)throw Error('size');
+  return new Blob([id,bytes(0x10|(n>>>24),n>>>16,n>>>8,n),...parts]);
+ }
+ function field(id,data){return tag(id,new Blob([data]))}
+ const header=tag(bytes(0x1a,0x45,0xdf,0xa3),
+  field(bytes(0x42,0x86),bytes(1)),field(bytes(0x42,0xf7),bytes(1)),
+  field(bytes(0x42,0xf2),bytes(4)),field(bytes(0x42,0xf3),bytes(8)),
+  field(bytes(0x42,0x82),text('webm')),field(bytes(0x42,0x87),bytes(2)),field(bytes(0x42,0x85),bytes(2)));
+ const duration=new DataView(new ArrayBuffer(8));duration.setFloat64(0,8000);
+ const info=tag(bytes(0x15,0x49,0xa9,0x66),field(bytes(0x2a,0xd7,0xb1),bytes(15,66,64)),
+  field(bytes(0x44,0x89),duration),field(bytes(0x4d,0x80),text('Clickise')),field(bytes(0x57,0x41),text('Clickise')));
+ const track=tag(bytes(0x16,0x54,0xae,0x6b),tag(bytes(0xae),field(bytes(0xd7),bytes(1)),
+  field(bytes(0x73,0xc5),bytes(1)),field(bytes(0x83),bytes(1)),field(bytes(0x86),text('V_VP8')),
+  field(bytes(0x23,0xe3,0x83),bytes(2,98,90,0)),
+  tag(bytes(0xe0),field(bytes(0xb0),bytes(c.width>>8,c.width)),field(bytes(0xba),bytes(c.height>>8,c.height)))));
+ const cluster=tag(bytes(0x1f,0x43,0xb6,0x75),field(bytes(0xe7),bytes(0)),...frames.map((f,i)=>
+  tag(bytes(0xa3),new Blob([bytes(0x81,(i*40)>>8,i*40,f.key?128:0),f.data]))));
+ return new Blob([header,tag(bytes(0x18,0x53,0x80,0x67),info,track,cluster)],{type:'video/webm'})
+}
+id('shoot').onclick=async()=>{
+ if(!id('headline').value.trim()){msg.textContent='Введите заголовок';return}
+ if(!window.VideoEncoder||!window.VideoFrame){msg.textContent='Используйте актуальный Chrome через HTTPS или localhost.';return}
+ let enc,failed;const frames=[];active=true;out.hidden=watch.hidden=true;
+ const lock=v=>studio.querySelectorAll('button,input,select').forEach(el=>el.disabled=v);
+ lock(true);
+ try{
+  enc=new VideoEncoder({output:chunk=>{
+   const data=new Uint8Array(chunk.byteLength);chunk.copyTo(data);
+   frames.push({key:chunk.type==='key',data,t:chunk.timestamp})
+  },error:e=>failed=e});
+  enc.configure({codec:'vp8',width:c.width,height:c.height,framerate:25,bitrate:4500000,latencyMode:'quality'});
+  for(let i=0;i<200;i++){
+   if(failed)throw failed;
+   if(media?.play){
+    const t=(i/25)%media.duration;
+    if(Math.abs(media.currentTime-t)>.001)await new Promise((ok,bad)=>{
+     const timer=setTimeout(()=>bad(Error()),5000);
+     media.onseeked=()=>{clearTimeout(timer);ok()};media.currentTime=t;
+    })
+   }
+   draw(i/25);
+   const frame=new VideoFrame(c,{timestamp:i*40000,duration:40000});
+   try{enc.encode(frame,{keyFrame:i%50===0})}finally{frame.close()}
+   if(i%5===0){
+    msg.textContent='Сборка · '+Math.floor(i/2)+'%. Оставьте вкладку открытой.';
+    await new Promise(ok=>setTimeout(ok,1))
+   }
+   if(enc.encodeQueueSize>8)await enc.flush()
+  }
+  await enc.flush();
+  if(frames.length!==200||frames.some((v,i)=>v.t!==i*40000)||!frames[0].key)throw Error();
+  const file=mux(frames);
+  if(file.size>100000000)throw Error();
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(file);watch.src=out.href=url;out.download='rsya.webm';
+  out.hidden=watch.hidden=false;msg.textContent='Готово · '+c.width+' × '+c.height+' · 8 с · 25 кадров/с · '+Math.ceil(file.size/1024)+' КБ. Проверьте ролик перед размещением.'
+ }catch{msg.textContent='Не удалось собрать 200 кадров. Проверьте исходник и поддержку VP8 в Chrome.'}
+ finally{if(enc&&enc.state!=='closed')enc.close();active=false;lock(false)}
+};
+})();
+</script></section>
