@@ -11,6 +11,7 @@ import zlib
 
 import audit_model
 import audit_trends
+import order_segments
 from demand import report
 from review import norm
 
@@ -26,15 +27,20 @@ FORM = """<details id="audit"><summary>Аудит кампании по отчё
 <p>Для разбора по неделям добавьте в Excel столбец «День». История видна только в этом отчёте и не передаётся модели.</p>
 <fieldset><legend>Цели и экономика</legend>
 <label><input name="checked" type="checkbox" value="yes">Сверил цели в Директе и проверил тестовую отправку. Для анализа с ИИ требуется подтверждение.</label>
-<p>Для расчёта порога окупаемости заполните все три поля или оставьте их пустыми. Маржа до рекламы учитывает переменные затраты. Расчёт общий для всех кампаний файла.</p>
+<p>Для оценки маржи по заказам заполните чек и маржу. Для порога CPL дополнительно укажите долю продаж. Маржа до рекламы учитывает переменные затраты. Расчёт общий для всех кампаний файла.</p>
 <label>Средний чек, ₽<input name="ticket" type="number" step="0.01" min="0.01" max="999999999"></label>
 <label>Маржа до рекламы, %<input name="margin" type="number" step="0.01" min="0" max="100"></label>
 <label>Доля уникальных заявок, дошедших до продажи, %<input name="sale" type="number" step="0.01" min="0" max="100"></label>
 <label>Предел CPL, ₽<input name="cpl" type="number" min="1" max="999999999"></label>
 <label>Предел CPQL, ₽<input name="cpql" type="number" min="1" max="999999999"></label>
-<label>Из CRM за тот же период, по одной кампании в строке. Номер кампании, уникальные заявки, квалифицированные заявки через пробел. Если качество неизвестно, пропустите последнее число.
-<textarea name="crm" maxlength="4000" placeholder="123456 12 5"></textarea></label>
+<label>Из CRM за тот же период, по одной кампании в строке. Номер кампании, уникальные заявки, квалифицированные заявки через пробел. Четвёртым числом можно указать, сколько квалифицированных заявок обработал отдел продаж. Неизвестные этапы в конце строки пропустите.
+<textarea name="crm" maxlength="4000" placeholder="123456 12 5 4"></textarea></label>
 <p>Пределы общие для файла. Сверьте атрибуцию и полноту расходов. Данные CRM остаются в локальном расчёте.</p></fieldset>
+<fieldset><legend>Заказы из CRM · по желанию</legend>
+<label>Целевая цена заказа, ₽<input name="cpo" type="number" min="1" max="999999999"></label>
+<label>Номер кампании и число заказов через пробел за период XLSX
+<textarea name="orders" maxlength="4000" placeholder="123456 0&#10;123457 8 30000"></textarea></label>
+<p>Для трёх сценариев цены заказа (текущая и ±20%) добавьте третьим числом плановый бюджет кампании в целых рублях за сопоставимый период. Заполните средний чек и маржу. Укажите 0, если заказов нет. Пропустите кампанию, если данные неизвестны. Используйте только заказы, соответствующие расходам в файле. Расчёт локальный, модель заказов не видит.</p></fieldset>
 <label>Отчёт Директа<input type="file" name="report" accept=".xlsx" required></label>
 <button>Открыть аудит в новой вкладке</button></form></details>"""
 
@@ -54,8 +60,8 @@ def parts(headers, body):
     boundary = headers.get_boundary()
     if headers.get_content_type() != "multipart/form-data" or not boundary or len(boundary) > 70:
         raise ValueError
-    start, *parts_list, end = body.split(b"--" + boundary.encode("ascii"), 12)
-    if not 2 <= len(parts_list) <= 11 or start or end.rstrip() != b"--":
+    start, *parts_list, end = body.split(b"--" + boundary.encode("ascii"), 14)
+    if not 2 <= len(parts_list) <= 13 or start or end.rstrip() != b"--":
         raise ValueError
     fields = {}
     for part in parts_list:
@@ -75,11 +81,153 @@ def parts(headers, body):
     events = fields.get("events", b"").decode()
     if len(events)>1600:
         raise ValueError
-    return product, fields["report"], events, fields.get("checked") == b"yes", economics(fields), fields.get("review") == b"yes"
+    economy = economics(fields)
+    unit = tuple(Decimal(fields[k].decode().strip().replace(",", ".")) for k in ("ticket", "margin")) if fields.get("ticket", b"").strip() else None
+    return (product, fields["report"], events, fields.get("checked") == b"yes", economy,
+            fields.get("review") == b"yes", order_input(fields), unit)
 
 
 class InputError(ValueError):
     pass
+
+
+def order_input(fields):
+    target = fields.get("cpo", b"").strip()
+    raw = fields.get("orders", b"")
+    if len(raw) > 4000 or (target and not re.fullmatch(rb"[1-9][0-9]{0,8}", target)):
+        raise InputError("Проверьте цену заказа в целых рублях и длину списка заказов.")
+    orders, plans = {}, {}
+    for line in raw.decode().splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r"([0-9]{1,20})[ \t]+([0-9]{1,9})(?:[ \t]+([1-9][0-9]{0,11}))?", line.strip())
+        if not match or match[1] in orders:
+            raise InputError("Для заказов укажите номер кампании и целое число заказов без повторов кампании.")
+        orders[match[1]] = match[2]
+        if match[3]:
+            plans[match[1]] = Decimal(match[3])
+    if plans and not fields.get("ticket", b"").strip():
+        raise InputError("Для прогноза заполните средний чек и маржу.")
+    if target and not orders:
+        raise InputError("Для сравнения с целью добавьте заказы из CRM.")
+    return (orders, int(target) if target else None, plans) if orders else None
+
+
+def order_report(raw, data):
+    orders, target, _ = data
+    if orders.keys() - raw.keys():
+        raise InputError("В заказах есть кампания, которой нет в XLSX.")
+    table = []
+    for number, rows in raw.items():
+        cost = sum(Decimal(r["Расход, ₽"].replace(",", ".")) for r in rows)
+        table.append((f"Кампания № {number}", f"{cost:.2f}", orders.get(number, "")))
+    lines = order_segments.rank(table, target)
+    return ("<h2>Заказы из CRM по кампаниям</h2><article>" +
+            "<br>".join(map(escape, lines)) +
+            "</article><p>Суммы по кампании включают все её каналы в файле. "
+            "Одна кампания с несколькими каналами не даёт разбивки заказов по каналам. "
+            "Ниже приведены события Директа. Перед изменением бюджета сверьте их с заказами.</p>")
+
+
+def price_scenarios(cost, orders, contribution, target, plan):
+    lines = ["Сценарии при полном расходовании плана. Изменение цены заказа на ±20% — "
+             "допущение для оценки риска. Дробное число заказов отражает среднее."]
+    for name, percent in (("Пессимистичный", 120), ("Базовый", 100), ("Оптимистичный", 80)):
+        scaled = cost * percent
+        base = orders * 100
+        price = scaled / base
+        volume = plan * base / scaled
+        # Compare before rounding so a break-even scenario stays exactly zero.
+        spread = contribution * base - scaled
+        net = plan * spread / scaled
+        status = "убыток" if spread < 0 else "окупаемость без запаса" if not spread else "расход покрыт"
+        if target:
+            status += ", цель соблюдена" if scaled <= target * base else ", цена выше цели"
+        lines.append(f"{name} · цена заказа {price:.2f} ₽ ({percent-100:+d}%) · "
+                     f"расчётный объём · {volume:.2f} · маржа после рекламы {net:.2f} ₽ · "
+                     f"ROMI {spread/scaled:.2%} · {status}.")
+    return lines
+
+
+def forecast(cost, n, contribution, target, plan, blocked):
+    if not contribution:
+        return ["При нулевой марже положительный расход не окупится. Бюджет на рекламу по марже 0 ₽. Рост отложить."]
+    cap = min(contribution, Decimal(target)) if target else contribution
+    ceiling = (cap * n).quantize(Decimal("0.01"), rounding="ROUND_DOWN")
+
+    def required(spend, limit):
+        return int((spend / limit).to_integral_value(rounding="ROUND_CEILING"))
+
+    lines = [f"Для покрытия текущего расхода нужно заказов · {required(cost, contribution)}.",
+             f"При {n} заказах предел бюджета с учётом маржи и заданных ограничений · {ceiling:.2f} ₽. "
+             "На границе окупаемости запаса прибыли нет."]
+    if plan is not None:
+        minimum = required(plan, cap)
+        summary = f"План {plan:.2f} ₽ · для окупаемости нужно заказов {required(plan, contribution)}"
+        if target:
+            summary += f", с учётом цели по цене заказа · {minimum}"
+        lines.append(summary + ".")
+        if plan > cost:
+            extra = max(required(plan-cost, cap), minimum-n)
+            lines.append(f"Для роста без превышения предела на дополнительном расходе минимум дополнительных заказов · {extra}.")
+        if cost and n and not blocked:
+            lines.extend(price_scenarios(cost, n, contribution, target, plan))
+    if blocked:
+        lines.append("До роста сверить воронку и обработку заявок в CRM.")
+    elif not cost or not n:
+        lines.append("Для оценки роста нужны расходы и подтверждённые заказы.")
+    elif cost >= ceiling:
+        lines.append("Рост отложить. Запаса до предела нет.")
+    else:
+        lines.append("Перед тестом роста проверить стабильность цены заказа, сроки оплаты и загрузку отдела продаж. "
+                     "Остановить рост, если дополнительные заказы не покрывают расход или превышают целевую цену.")
+    return lines
+
+
+def funnel_report(raw, crm, data, unit):
+    orders, target, plans = data or ({}, None, {})
+    blocks = []
+    for number, rows in raw.items():
+        counts = crm.get(number, [])
+        n = int(orders[number]) if number in orders else None
+        if not counts and n is None:
+            continue
+        clicks = sum(Decimal(r["Клики"].replace(",", ".")) for r in rows)
+        cost = sum(Decimal(r["Расход, ₽"].replace(",", ".")) for r in rows)
+        lines = [f"Кампания № {number} · кликов {clicks}"]
+        previous = clicks
+        for label, count in zip(("Заявки", "Квалифицированные", "Обработанные отделом продаж"), counts):
+            rate = f"{count / previous:.2%}" if previous and count <= previous else "проверьте базу сравнения" if count else "—"
+            lines.append(f"{label} · {count} · {rate}")
+            previous = Decimal(count)
+        if len(counts) == 3 and counts[1] > counts[2]:
+            lines.append(f"Без отметки об обработке · {counts[1]-counts[2]}. Сверить сроки первого контакта и статусы CRM.")
+        if n is None:
+            lines.append("Число заказов неизвестно.")
+        elif counts and n > previous:
+            lines.append("Заказов больше, чем заявок на предыдущем этапе. Проверить повторные покупки и период. Конверсия в заказ не рассчитана.")
+        elif counts and previous:
+            lines.append(f"Заказы · {n} · {n/previous:.2%} от предыдущего этапа · {Decimal(n)/counts[0]:.2%} от всех заявок.")
+            if previous > n:
+                lines.append(f"Без заказа на последнем этапе · {previous-n}. Проверить открытые сделки, сроки оплаты и причины отказов.")
+        else:
+            lines.append(f"Заказы · {n}. Конверсия из заявок недоступна.")
+        if n is not None and unit:
+            ticket, margin = unit
+            revenue = n * ticket
+            gross = revenue * margin / 100
+            net = gross - cost
+            lines.append(f"Оценка по среднему чеку · выручка {revenue:.2f} ₽ · маржа до рекламы {gross:.2f} ₽ · расход {cost:.2f} ₽ · маржа после рекламы {net:.2f} ₽.")
+            if cost:
+                lines.append(f"ROMI {net/cost:.2%}.")
+            blocked = (n > clicks or bool(counts and (counts[0] > clicks or n > counts[-1]))
+                       or (len(counts) == 3 and counts[1] > counts[2]))
+            lines.extend(forecast(cost, n, ticket * margin / 100, target, plans.get(number), blocked))
+        blocks.append("<article>" + "<br>".join(map(escape, lines)) + "</article>")
+    return ("<h2>Воронка по кампаниям</h2><p>Проценты считаются от предыдущего известного этапа. "
+            "Сравнивайте одну группу заявок за одинаковый срок наблюдения, по одному заказу на заявку. "
+            "Отсутствие заказа не доказывает ошибку менеджера. Постоянные расходы в расчёт маржи не входят.</p>"
+            + "".join(blocks))
 
 
 def economics(fields):
@@ -91,13 +239,17 @@ def economics(fields):
         limits.append(int(value) if value else None)
     values = [fields.get(k, b"").strip() for k in ("ticket", "margin", "sale")]
     if any(values):
+        has_sale = bool(values[2])
+        if not has_sale and fields.get("orders", b"").strip():
+            values[2] = b"0"
         if not all(re.fullmatch(rb"[0-9]{1,9}([.,][0-9]{1,2})?", v) for v in values):
             raise InputError("Заполните чек, маржу и долю продаж с точностью до сотых.")
         ticket, margin, sale = [Decimal(v.decode().replace(",", ".")) for v in values]
         if not 0 < ticket <= 999999999 or margin > 100 or sale > 100:
             raise InputError("Проверьте чек и проценты от 0 до 100.")
         ceiling = (ticket * margin * sale / 10000).quantize(Decimal("0.01"), rounding="ROUND_DOWN")
-        limits.append(ceiling)
+        if has_sale:
+            limits.append(ceiling)
     crm = {}
     raw = fields.get("crm", b"")
     if len(raw) > 4000:
@@ -106,12 +258,14 @@ def economics(fields):
         if not line.strip():
             continue
         parts = line.split()
-        if (len(parts) not in (2, 3) or not re.fullmatch(r"[0-9]{1,20}", parts[0])
+        if (len(parts) not in (2, 3, 4) or not re.fullmatch(r"[0-9]{1,20}", parts[0])
                 or parts[0] in crm or any(not re.fullmatch(r"[0-9]{1,9}", n) for n in parts[1:])):
-            raise InputError("Укажите один номер кампании на строку и одно или два целых количества через пробел.")
+            raise InputError("Укажите один номер кампании на строку и от одного до трёх целых количеств через пробел.")
         counts = list(map(int, parts[1:]))
-        if len(counts) == 2 and counts[1] > counts[0]:
+        if len(counts) >= 2 and counts[1] > counts[0]:
             raise InputError("Квалифицированных заявок больше, чем уникальных. Проверьте CRM.")
+        if len(counts) == 3 and counts[2] > counts[1]:
+            raise InputError("Обработанных заявок больше, чем квалифицированных.")
         crm[parts[0]] = counts
     return limits, crm
 
@@ -335,7 +489,7 @@ def comparisons(rows):
     return "".join(parts)
 
 
-def render(product, data, events="", checked=False, economy=None, review=False, *, ai=False):
+def render(product, data, events="", checked=False, economy=None, review=False, orders=None, unit=None, *, ai=False):
     rows = list(read_rows(data))
     if not rows:
         raise ValueError
@@ -359,6 +513,10 @@ table{border-collapse:collapse;width:100%;text-align:right}td,th{padding:8px;whi
 <a href="/#audit">Другой отчёт</a>''', f'<h1>Аудит · {escape(product)}</h1>',
             escape(rows[0][1]), f' · Строк в отчёте — {len(rows)}',
             '<p>Суммы по строкам могут отличаться от итога из-за округления. Конверсии могут включать несколько целей. Изменений в Директе нет.</p>']
+    if orders:
+        html.append(order_report(raw, orders))
+    if crm or orders:
+        html.append(funnel_report(raw, crm, orders, unit))
     if len(groups) > 1:
         html.append(f'<article>В отчёте несколько кампаний или каналов — {len(groups)}. '
                     'Показатели разделены по номеру и каналу. Не приписывайте общий CPA одной кампании. '

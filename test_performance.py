@@ -61,3 +61,62 @@ class Approval(TestCase):
                 with self.assertRaises(ValueError):
                     d.submit(data)
                 create.assert_called_once()
+
+
+class BudgetGuard(TestCase):
+    def test_incomplete_followup(self):
+        row, = monthly.analyze("X|2026-01|7500|400|15\nX|2026-02|12500|-|10",1000,10000)
+        for text in ('нет данных','Остановить дальнейшее','минимум 13','Лимит превышен'):
+            self.assertIn(text,row)
+        self.assertNotIn('CPC',row)
+        self.assertNotIn('масштабирование',row)
+
+    def test_full_account(self):
+        rows = monthly.analyze("A|2026-01|5000|100|10\nA|2026-02|5000|120|10\nB|2026-02|5000|200|8",1000,10000)
+        self.assertIn('Остановить дальнейшее',rows[0])
+        self.assertNotIn('Лимит превышен',rows[0])
+
+    def test_old_period_is_historical(self):
+        old, current = monthly.analyze("A|2026-02|5000|100|10\nA|2026-01|5000|100|10\nB|2026-03|5000|100|10",1000,20000)
+        self.assertIn("За 2026-03 нет данных", old)
+        self.assertNotIn("Предложить поэтапное", old)
+        self.assertNotIn("историческим", current)
+
+    def test_gap_does_not_trigger_two_month_decisions(self):
+        for spend in (5000, 17000):
+            row, = monthly.analyze(f"A|2026-01|{spend}|100|10\nA|2026-03|{spend}|100|10",1000,20000)
+            self.assertIn("пропущены", row)
+            for phrase in ("Предложить", "Два периода", "CPC"):
+                self.assertNotIn(phrase, row)
+
+    def test_year_boundary(self):
+        row, = monthly.analyze("A|2025-12|5000|100|10\nA|2026-01|5000|100|10",1000,20000)
+        self.assertIn("Предложить поэтапное", row)
+
+
+class CostDiagnosis(TestCase):
+    def report(self, second):
+        return monthly.analyze("A|2026-01|10000|200|20\nA|2026-02|" + second, 3000, 100000)[0]
+
+    def test_price(self):
+        row = self.report("15000|200|20")
+        self.assertIn("цены клика +250.00", row)
+        self.assertIn("Сначала сравнить цену", row)
+        self.assertNotIn("масштабирование", row)
+
+    def test_conversion(self):
+        row = self.report("10000|200|10")
+        self.assertIn("конверсии +500.00", row)
+        self.assertIn("Сначала сверить цели", row)
+
+    def test_offset(self):
+        self.assertIn("цены клика -150.00 ₽, конверсии +450.00", self.report("8000|200|10"))
+
+    def test_equal(self):
+        self.assertIn("Вклад одинаковый", self.report("20000|200|10"))
+
+    def test_no_basis(self):
+        self.assertIn("нужны клики", self.report("15000|-|20"))
+        self.assertIn("CPA не определён", self.report("15000|200|0"))
+        self.assertIn("Мало заявок для", self.report("15000|200|1"))
+        self.assertNotIn("Рост CPA", self.report("8000|200|20"))
