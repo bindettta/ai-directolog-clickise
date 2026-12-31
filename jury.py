@@ -60,6 +60,9 @@ class JuryHandler(Handler):
             self.send_header("WWW-Authenticate", 'Basic realm="Owner"')
             self.end_headers()
             return
+        if self.path == "/owner/creatives":
+            import owner_creatives
+            return owner_creatives.handle(self)
         if re.fullmatch(r"/owner/client(?:[?]id=[1-9][0-9]{0,15})?",self.path):
             import owner_client
             return owner_client.handle(self)
@@ -104,7 +107,7 @@ class JuryHandler(Handler):
         self.reply(owner_dashboard.render(login, token, rows, days, self.command == "POST"))
 
     def is_owner_page(self):
-        return re.fullmatch(r"/owner/client(?:[?]id=[1-9][0-9]{0,15})?",self.path) or self.path in ("/owner/center", "/owner/business", "/owner/market", "/owner/week", "/owner/telegram", "/owner/history", "/owner/insights") or re.fullmatch(r"/owner/(?:[?]days=(7|14|30|90))?", self.path)
+        return re.fullmatch(r"/owner/client(?:[?]id=[1-9][0-9]{0,15})?",self.path) or self.path in ("/owner/creatives", "/owner/center", "/owner/business", "/owner/market", "/owner/week", "/owner/telegram", "/owner/history", "/owner/insights") or re.fullmatch(r"/owner/(?:[?]days=(7|14|30|90))?", self.path)
 
     def do_GET(self):
         if self.is_owner_page():

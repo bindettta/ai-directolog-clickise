@@ -51,6 +51,8 @@ class JuryTest(unittest.TestCase):
                 fields = dict(re.findall(r'name="(\w+)" value="([^"]*)"',sample))
                 status,demo = request("/",urlencode(fields))
                 self.assertEqual(status,200)
+                self.assertIn(b'name="prepare"', demo)
+                self.assertIn("Квадратная реклама РСЯ".encode(), demo)
                 self.assertIn("Локальные пакеты для проверки · Поиск, РСЯ".encode(),demo)
                 self.assertNotIn(b"private", page)
                 self.assertNotIn(b"/suggest", page)

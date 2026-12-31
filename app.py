@@ -88,6 +88,29 @@ def semantic_review(qa):
     return f"<ul>{review_rows}</ul>{overlap_html}"
 
 
+def creative_form(packet, draft):
+    from creative_specs import GUIDE, COMPOSITION
+    task = packet["Задание"]
+    group = packet["Название"]
+    audience = ", ".join(packet["Условия"][:4])[:180] if group != "Сайты конкурентов" else "люди, сравнивающие предложения"
+    region = draft["Настройки для согласования"]["Регион"]
+    title = f'{task["Продукт"][:100]} · {group} · {str(region)[:70]}'
+    variants = draft.get("Варианты объявлений", [])
+    ad = draft.get("Выбранное объявление") or next(iter(variants), {})
+    prompt = (f'Квадратная реклама РСЯ. Продукт — {task["Продукт"][:180]}. Регион — {str(region)[:80]}. '
+              f'Аудитория — {audience}. {task["Сюжет"]}. Цель — {str(task["Призыв"])[:100]}. ')
+    if ad:
+        prompt += f'Смысл объявления — {ad["Заголовок"][:100]}. {ad["Текст"][:180]}. '
+    prompt += ('Реалистичная фотография. Главный объект в центре, свободные края для кадрирования. '
+               'Без надписей, логотипов, выдуманных скидок и цен.')
+    prompt = prompt[:1500-len(COMPOSITION)-1] + " " + COMPOSITION
+    return (f'<p>{esc(GUIDE)}</p><form method="post" action="/owner/creatives" target="_blank" rel="noopener">'
+            f'<input type="hidden" name="prepare" value="{esc(title)}">'
+            f'<label>Задание для изображения<textarea rows="6" name="prompt" maxlength="1500" required>{esc(prompt)}</textarea></label>'
+            '<button>Открыть в генераторе · вход владельца</button>'
+            '<p>Задание можно скопировать. Открытие генератора бесплатно.</p></form>')
+
+
 def preview(draft):
     settings = draft["Настройки для согласования"]
     checks = draft["Перед запуском"]
@@ -121,7 +144,7 @@ def preview(draft):
         for packet in card.get("Пакет РСЯ для проверки", []):
             structure += (f'<details><summary>{esc(packet["Название"])} · регион {packet["Регион"]}</summary>'
                           f'<p>{esc(packet["Задание"]["Сюжет"])}</p><p>{esc(packet["Проверка"])}</p>'
-                          f'<p>{esc(packet["Ссылка"])}</p></details>')
+                          f'<p>{esc(packet["Ссылка"])}</p>{creative_form(packet, draft)}</details>')
         if "Задания" in card:
             structure += f'<p>Заданий на креативы — {len(card["Задания"])}</p>'
     qa = draft["Контроль семантики"]

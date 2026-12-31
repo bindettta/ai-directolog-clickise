@@ -156,6 +156,7 @@ def prepare(draft, data, settings, site, psi):
         if k not in params:
             added[k] = v
     from campaign_plan import tracking_params
+    from creative_specs import GUIDE, SIZES
     media = []
     audiences = []
     if not mixed and share != "100":
@@ -168,7 +169,7 @@ def prepare(draft, data, settings, site, psi):
                               "Параметры URL": tracking_params("РСЯ"),
                               "Статус": "На проверку" if items else "Требуется заполнить"})
             media.append({"Сегмент": label, "Продукт": data["niche"], "Сюжет": scene,
-                          "Призыв": draft["Цель"], "Макеты для адаптации": ["1:1", "16:9", "4:3", "3:4"],
+                          "Призыв": draft["Цель"], "Макеты для адаптации": list(SIZES), "Требования к макетам": GUIDE,
                           "Проверка": "Сверить посадочную, заголовки, тексты, уточнения, ссылки и кадрирование."})
         draft["РСЯ"]["Группы РСЯ"] = audiences
     draft["Аудит посадочной"] = site or "Нет анализа текущей версии."
