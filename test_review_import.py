@@ -26,6 +26,16 @@ class ImportTest(unittest.TestCase):
         self.assertIn('при сборе 3',data['notes'][0])
         self.assertEqual(len(read_file(json.dumps(item).encode(),'json','')['rows']),1)
 
+    def test_branch_ids_are_local(self):
+        for columns in [('Компания','Филиал'), ('Филиал','Компания')]:
+            lines = [','.join((*columns,'ID отзыва','Отзыв'))]
+            for company, branch in [('А','Центр'),('А','Центр'),('А','Юг'),('Б','Юг')]:
+                values = {'Компания':company,'Филиал':branch}
+                lines.append(','.join([values[k] for k in columns]+['1','Хорошо']))
+            data = read_file('\n'.join(lines).encode(),'csv','')
+            self.assertEqual([r[0] for r in data['rows']], ['А · Центр','А · Юг','Б · Юг'])
+            self.assertIn('повторных ID 1',data['notes'][0])
+
     def test_excel(self):
         from review_import import ROOT
         import sys

@@ -1,6 +1,10 @@
 """Private, opt-in Keys.so reports and local comparison of supplied evidence."""
 import json
 import preflight
+import competitor_analysis
+import maps_reviews
+import pagespeed
+from urllib.parse import urlsplit
 import review_log
 from html import escape
 import re
@@ -33,15 +37,93 @@ def fetch(kind,site,region):
     return data[:25]
 
 
-def rivals(rows,site):
+def ranked(rows,site):
     found={}
     for row in rows:
         name=domain(row['name'])
+        key=name.removeprefix('www.')
         count=int(str(row['cnt']))
-        if count>0 and name.removeprefix('www.')!=site.removeprefix('www.'):
-            found[name]=max(count,found.get(name,0))
-    return [f'{name} · общих ключей {count}' for name,count in
-            sorted(found.items(),key=lambda x:(-x[1],x[0]))[:10]]
+        if count>0 and key!=site.removeprefix('www.') and (key not in found or count>found[key][1]):
+            found[key]=(name,count)
+    return sorted(found.values(),key=lambda x:(-x[1],x[0]))
+
+
+def rivals(rows,site):
+    return [f'{name} · общих ключей {count}' for name,count in ranked(rows,site)[:10]]
+
+
+def research(data, paid):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import date
+
+    site = domain(data['site'])
+    region = data.get('region','').strip()
+    if paid:
+        if data.get('batch_consent') != 'yes' or not secret('KEYSO_TOKEN',False):
+            return ['Нужны ключ и отдельное согласие на пакет Keys.so. Запросы не отправлены.']
+        if not re.fullmatch('[a-z0-9_-]{1,40}',region):
+            return ['Укажите код региональной базы Keys.so.']
+        try:
+            rows = fetch('rivals',site,region)
+        except Exception:
+            return ['Не удалось получить конкурентов Keys.so. Проверьте лимит перед повтором.']
+    else:
+        rows = []
+        for line in data.get('manual','').splitlines():
+            if line.strip():
+                parts = line.split()
+                if len(parts)>2:
+                    raise ValueError
+                rows.append(dict(name=parts[0],cnt=parts[1] if len(parts)==2 else 1))
+    try:
+        candidates = ranked(rows,site)[:3]
+    except (KeyError,ValueError,TypeError,AttributeError):
+        return ['Проверьте ответ Keys.so и лимит перед повтором.'] if paid else ['Укажите домен и при желании число общих ключей через пробел.']
+    if not candidates:
+        return ['Нет других доменов. Укажите конкурентов вручную по одному в строке или проверьте регион.']
+    lines = [f'Сайт клиента {site}. Кандидатов {len(candidates)}. Сверьте регион, услугу и филиалы. HTML не показывает видимость на первом экране.']
+    stamp = str(date.today())
+    batch = {}
+    own = data.get('landing','').strip()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pages = {name:pool.submit(preflight.inspect_site,dict(website=f'https://{name}/'),'market',include_text=True)
+                 for name in [site]+[n for n,_ in candidates]}
+        ads_by_site = {n:pool.submit(fetch,'ads',n,region) for n,_ in candidates} if paid else {}
+        for name,job in pages.items():
+            try:
+                page = job.result()
+                text = page.get('text','')[:1200]
+                if not text:
+                    raise ValueError
+            except Exception:
+                lines.append(f'{name} · HTML недоступен или пуст. Проверьте конечный адрес вручную.')
+                continue
+            lines.extend(f'{name} · {issue}' for issue in page['Замечания'])
+            if name == site:
+                own = own or text
+                lines.append('Сайт клиента · '+text[:250])
+            else:
+                lines.extend(attach(batch,name,'сайт',f'https://{name}/ {stamp}',[text],notify=False))
+        for name,count in candidates:
+            if paid:
+                lines.append(f'{name} · общих ключей {count} · база {region}')
+                try:
+                    texts = list(dict.fromkeys(' '.join(str(r.get(k) or '') for k in ('header','txt')).strip()
+                                               for r in ads_by_site[name].result()))
+                    texts = [t[:350] for t in texts if t][:5]
+                    if not texts:
+                        raise ValueError
+                    lines.extend(attach(batch,name,'keys.so',f'{name} {region} {stamp}',texts,notify=False))
+                except Exception:
+                    lines.append(f'{name} · нет доступных объявлений. Проверьте выборку и лимит.')
+    evidence = batch.get('evidence','')
+    lines.extend(competitor_analysis.compare(evidence,own))
+    combined = '\n'.join(dict.fromkeys((data.get('evidence','')+'\n'+evidence).strip().splitlines()))
+    if len(urlencode(dict(data,evidence=combined)))<=90000:
+        data['evidence']=combined
+    else:
+        lines.append('Поле наблюдений заполнено. Новый отчёт показан отдельно.')
+    return lines
 
 
 def markers(text):
@@ -62,6 +144,22 @@ def ads(rows):
         for key in sorted(set().union(*sets))]+['Проверьте вручную, какие условия вы тоже можете подтвердить. Частота упоминаний не показывает продажи.']
 
 
+def attach(data, name, source, ref, texts, *, notify=True):
+    def clean(value):
+        return ' '.join(value.replace('|',' ').split())
+    name = data.get('rival','').strip() or name
+    extra = [f'{clean(name)} | {source} | {clean(ref)} | {clean(t)}' for t in texts if clean(t)]
+    previous = data.get('evidence','').strip().splitlines()
+    combined = '\n'.join(dict.fromkeys(previous + extra))
+    if len(urlencode(dict(data,evidence=combined))) > 90000:
+        return ['Для добавления результата сократите выборку.']
+    if extra:
+        data['evidence'] = combined
+        if notify:
+            return ['Добавлено в поле сравнения. Проверьте фрагменты и нажмите «Разобрать без API».']
+    return []
+
+
 def inspect(data):
     site = preflight.inspect_site(dict(website=data['url'],benefit=data.get('promise','')), 'market',include_text=True)
     if 'Ошибка' in site:
@@ -69,6 +167,8 @@ def inspect(data):
     lines=['Проверен исходный HTML. Видимость на первом экране требует ручной проверки.',*site['Замечания'],site['Вручную']]
     if site['Цены для сверки']:
         lines.append('Цены на странице · '+', '.join(site['Цены для сверки']))
+    if data.get('rival','').strip():
+        lines.extend(attach(data,'','сайт',data['url'],[site['text'][:1500]]))
     if site['text'] and data.get('ad'):
         lines.extend(local(dict(ad=data['ad'],landing=site['text'])))
     return lines
@@ -76,12 +176,16 @@ def inspect(data):
 
 def local(data):
     data={k:data.get(k,'') for k in FIELDS}
-    lines=[]
+    lines=competitor_analysis.compare(data["evidence"],data["landing"])
     if data['manual'].strip():
         pairs=[]
         for line in data['manual'].splitlines():
             if line.strip():
-                name,count=line.split()
+                parts=line.split()
+                if len(parts)==1:
+                    domain(parts[0])
+                    continue
+                name,count=parts
                 pairs.append(dict(name=name,cnt=count))
         lines+=rivals(pairs,domain(data['site']) if data['site'] else '')
     if data['texts'].strip():
@@ -135,6 +239,8 @@ FIELDS=dict(site='Домен без https://',region='Код базы Keys.so д
             manual='Конкуренты вручную · домен и общие ключи через пробел, по одному в строке',
             texts='Объявления конкурентов по одному в строке',ad='Ваше объявление',
             landing='Текст первого экрана посадочной страницы, включая кнопку',
+            rival='Конкурент и филиал для добавления результатов проверок в сравнение (необязательно)',
+            evidence='Компания и филиал | источник | ссылка или ID с датой | цитата или наблюдение',
             url='Конечная публичная HTTPS-ссылка без параметров',promise='Обещание из объявления для точной сверки',metrics='Первая строка — контроль. Креативы по строкам · показы, клики, расход в рублях, квалифицированные заявки через пробел',
             judged='Проверено рекомендаций ИИ',correct='Верных',danger='Опасных среди неверных')
 
@@ -153,10 +259,21 @@ def render(data,lines):
     out.append('<main><form method=post><button hidden name=action value=local>Локально</button><h2>Keys.so · контекстная реклама</h2><p>Для поиска конкурентов укажите свой сайт. Для разбора объявлений введите домен конкурента. Общие запросы не гарантируют совпадения услуг и региона. Уточните базу перед запросом.</p>')
     for k,label in FIELDS.items():
         value=escape(data.get(k,''))
-        field=f'<textarea name="{k}">{value}</textarea>' if k in ('manual','texts','ad','landing','metrics') else f'<input name="{k}" value="{value}">'
+        field=f'<textarea name="{k}">{value}</textarea>' if k in ('manual','texts','ad','landing','metrics','evidence') else f'<input name="{k}" value="{value}">'
         out.append(f'<label>{label}{field}</label>')
+        if k=='manual':
+            out.append('<h2>Сравнение с конкурентами</h2><p>Проверим главную страницу клиента и до трёх других сайтов по HTTPS. Укажите домены по одному в строке выше. Число общих ключей для этой кнопки необязательно. Без чисел берём первые три домена по алфавиту.</p><button name=action value=sites>Сравнить сайты без Keys.so</button>')
+            if enabled:
+                out.append('<p>Автопоиск по домену клиента и региону вместо ручного списка. До 4 запросов Keys.so по тарифу: поиск и объявления трёх конкурентов. До пяти текстов на домен. Также загрузим главные страницы.</p><label><input type=checkbox style="width:auto" name=batch_consent value=yes>Разрешаю до 4 запросов Keys.so</label><button name=action value=research>Найти и сравнить конкурентов</button>')
+        if k=='evidence':
+            out.append(maps_reviews.form(data.get('maps_summary','')))
+            out.append('<p>Одна строка на наблюдение. Источники: '+', '.join(competitor_analysis.SOURCES)+
+                       '. Пример: Сервис Юг | отзыв | №15 от 12.12 | Выбрал по рекомендации друга.</p>'
+                       '<p>Используйте одинаковую подпись для одной точки. Если указан конкурент, проверки ниже добавят фрагмент HTML или замеры. Для Keys.so используйте кнопку объявлений выше. Данные не сохраняются после закрытия формы.</p>'
+                       '<a href="/owner/insights#reviews">Импорт отзывов</a> <button name=action value=local>Сравнить без API</button>')
         if k=='promise':
             out.append('<p>Кнопка обращается к указанному сайту. Будут проверены заголовок, форма, кнопки, цены и текст объявления. Остальные поля остаются в кабинете.</p><button name=action value=inspect>Проверить HTML и предложить тест</button>')
+            out.append('<p>Два запроса Google PageSpeed, только публичный адрес без параметров.</p><button name=action value=speed>Передать URL в Google и проверить телефон и компьютер</button>')
         if k=='region':
             if enabled:
                 out.append('<p>Каждая кнопка отправит только домен и базу в Keys.so. Один запрос по тарифу, до 25 строк. Показываем до 10 конкурентов.</p><label><input style="width:auto" type=checkbox name=consent value=yes>Разрешаю запрос по тарифу Keys.so</label><button name=action value=rivals>Запросить конкурентов</button> <button name=action value=ads>Разобрать объявления домена</button>')
@@ -174,6 +291,8 @@ def handle(handler):
     if handler.command=='POST':
         try:
             size=int(handler.headers.get('Content-Length',0))
+            if handler.headers.get('X-Maps-Import')=='1':
+                return maps_reviews.upload(handler,size)
             if not 0<size<=100000:
                 raise ValueError
             data=dict(parse_qsl(handler.rfile.read(size).decode(),keep_blank_values=True,max_num_fields=24))
@@ -184,8 +303,24 @@ def handle(handler):
                     handler.send_header('Location','/owner/market')
                     return handler.end_headers()
                 lines=['Этот совет уже оценён в проекте для данной модели. Повтор не учтён.']
+            elif kind in ('sites','research'):
+                lines=research(data,kind=='research')
             elif kind=='inspect':
                 lines=inspect(data)
+            elif kind=='speed':
+                url=data['url']
+                parsed=urlsplit(url)
+                if parsed.scheme!='https' or parsed.query or parsed.fragment or not parsed.hostname or parsed.netloc!=parsed.hostname or chr(92) in url:
+                    raise ValueError
+                host=domain(parsed.hostname)
+                if len(url)>250 or any(ch.isspace() for ch in url):
+                    raise ValueError
+                report=pagespeed.check(url,'market')
+                for device in ('mobile','desktop'):
+                    row=report[device]
+                    lines.append(device+' · '+(json.dumps(row,ensure_ascii=False) if isinstance(row,dict) else row))
+                if data.get('rival','').strip():
+                    lines+=attach(data,host,'pagespeed',url,list(lines))
             elif kind=='local':
                 lines=local(data)
             else:
@@ -194,9 +329,14 @@ def handle(handler):
                 site=domain(data['site'])
                 rows=fetch(kind,site,data['region'])
                 lines=rivals(rows,site) if kind=='rivals' else ads(rows)
+                if kind=='ads' and data.get('rival','').strip():
+                    lines+=attach(data,site,'keys.so',site+' '+data['region'],
+                                  [' '.join(str(r.get(k) or '') for k in ('header','txt')) for r in rows])
                 if lines:
                     lines.insert(0,f"Keys.so · {site} · {data['region']} · выборка {len(rows)} строк")
         except Exception:
+            if data.get('action')=='speed':
+                return handler.reply(render(data,['Проверьте публичный HTTPS-адрес без параметров и доступность PageSpeed.']))
             lines=['Не удалось выполнить запрос. Проверьте домен, базу, доступ и лимиты Keys.so. Повтор может расходовать лимит.' if data.get('action') in ROUTES else 'Сверьте число полей в строках и числовые значения.']
         if not lines:
             lines=['Нет данных для сравнения. Проверьте выборку и заполненные поля.']

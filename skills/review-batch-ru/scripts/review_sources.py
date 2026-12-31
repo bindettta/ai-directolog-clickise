@@ -66,7 +66,8 @@ def review_record(row, header, index):
     for key, names in [('stars',('оценка','рейтинг','звёзды','звезды','stars','rating')),
                        ('date',('дата','дата отзыва','date')),
                        ('id',('id отзыва','review id','review_id')),
-                       ('company',('организация','компания','филиал','company'))]:
+                       ('company',('организация','компания','company')),
+                       ('branch',('филиал','branch'))]:
         fields=[i for i,h in enumerate(header) if str(h).strip().lower() in names]
         if not fields:continue
         value=cell(fields[0])

@@ -42,8 +42,10 @@ def read_file(blob, ext, label, sheet='', column=''):
         else:
             groups = {}
             for row in sources.load(str(path),sheet_name=sheet,column=column):
-                groups.setdefault(row.get('company') or label, []).append(row)
-            orgs = [{'name':k,'reviews':v} for k,v in groups.items()]
+                company, branch = row.get('company'), row.get('branch')
+                key = (company or branch or label, branch if company else None)
+                groups.setdefault(key, []).append(row)
+            orgs = [{'name':name,'branch':branch,'reviews':v} for (name,branch),v in groups.items()]
     return normalize(orgs,label)
 
 
