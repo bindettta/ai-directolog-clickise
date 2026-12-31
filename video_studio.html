@@ -7,6 +7,7 @@
 <label>Цвет бренда<input type=color id="tint" value="#08605c" style="height:46px"></label>
 <label>Шрифт<select id="typeface"><option>Arial</option><option>Georgia</option><option>Verdana</option></select></label>
 <label>Файл шрифта<input type=file id="fontfile" accept=".woff2,.ttf,.otf"></label>
+<label>Размещение<select id="fitMode"><option value="contain">Показать целиком</option><option value="cover">Заполнить кадр с обрезкой</option></select></label>
 <label>Формат<select id="aspect"><option>1:1</option><option>16:9</option><option>9:16</option></select></label>
 <label>Заголовок<input id="headline" maxlength=56></label><label>Предложение<input id="offer" maxlength=81></label>
 </div>
@@ -27,7 +28,11 @@ function draw(t=0){
  ctx.fillStyle=id('tint').value;ctx.fillRect(0,0,w,h);
  if(media){
   const W=media.videoWidth||media.naturalWidth,H=media.videoHeight||media.naturalHeight;
-  const scale=Math.max(w/W,h*.8/H);
+  const fit=id('fitMode').value==='contain';
+  const scale=fit?Math.min(w/W,h*.8/H):Math.max(w/W,h*.8/H);
+  const shade=ctx.createLinearGradient(0,0,w,h*.8);
+  shade.addColorStop(0,'#101928');shade.addColorStop(1,id('tint').value);
+  ctx.fillStyle=shade;ctx.fillRect(0,0,w,h*.8);
   ctx.save();ctx.beginPath();ctx.rect(0,0,w,h*.8);ctx.clip();
   ctx.drawImage(media,(w-W*scale)/2,(h*.8-H*scale)/2,W*scale,H*scale);ctx.restore();
  }else{
@@ -83,7 +88,7 @@ if(!id('headline').value){
  id('headline').placeholder='Например, ремонт велосипедов';
  id('offer').placeholder='Например, диагностика в мастерской';
 }
-for(const k of ['headline','offer','aspect','tint','typeface'])id(k).oninput=preview;
+for(const k of ['headline','offer','aspect','tint','typeface','fitMode'])id(k).oninput=preview;
 for(const k of ['badge','visual','fontfile'])id(k).onchange=async e=>{
  const file=e.target.files[0];
  if(k==='badge')logo=null;else if(k==='visual')media=null;else font=null;
