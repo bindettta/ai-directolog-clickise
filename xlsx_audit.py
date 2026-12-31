@@ -520,18 +520,22 @@ def action_plan(raw, crm, data, unit, anomalies, checked, focus):
         counts = crm.get(number, [])
         issue = crm_issue(counts, n, clicks)
         amount = spend
+        required_orders = None
         if anomalies[number] or issue or (spend and not clicks):
             stage = 0
             task = issue or ("Разделить цели и исключить дубли событий." if anomalies[number]
                              else "Проверить списания без кликов и модель оплаты.")
+            if (len(counts) == 3 and counts[0] <= clicks and counts[1] > counts[2]
+                    and n is not None and n <= counts[2] and spend and cap is not None and spend > n * cap):
+                task += f" По текущим оплатам сверх предела {spend - n * cap:.2f} ₽. До сверки открытых сделок не увеличивать расход."
         elif n is not None and spend and (not n or (cap is not None and spend > n * cap)):
             stage = 1
             if cap is not None:
                 amount = spend - cap * n
                 task = f"Сверх предела {amount:.2f} ₽ при {n} заказах. "
                 if cap:
-                    needed = int((spend / cap).to_integral_value(rounding="ROUND_CEILING")) - n
-                    task += f"При том же расходе не хватает заказов · {needed}. "
+                    required_orders = int((spend / cap).to_integral_value(rounding="ROUND_CEILING"))
+                    task += f"При том же расходе не хватает заказов · {required_orders - n}. "
             else:
                 task = "Заказов нет. "
             task += "Сверить оплаты и задержку заказов. До сверки не увеличивать расход."
@@ -552,6 +556,15 @@ def action_plan(raw, crm, data, unit, anomalies, checked, focus):
             stage, task = 3, "При росте цены заказа на 20% предел будет превышен. Проверить дорогие сегменты до теста."
         else:
             stage, task = 3, "Проверить устойчивость цены заказа за сопоставимый период и согласовать предел теста."
+        if counts and counts[0] and spend and n is not None and not issue and not anomalies[number] and clicks:
+            leads = counts[0]
+            price = f"{spend/n:.2f} ₽" if n else "нет оплат"
+            task += f" По CRM заявка {spend/leads:.2f} ₽, оплаченный заказ · {price}. Оплачено {n} из {leads} заявок."
+            if required_orders is not None:
+                if required_orders > leads:
+                    task += " Даже оплата всех текущих заявок не позволит уложиться в предел цены заказа. Проверьте стоимость привлечения и полноту CRM."
+                else:
+                    task += f" При этом расходе для соблюдения предела нужны оплаты по {required_orders} из {leads} заявок. Сверьте открытые сделки."
         if focus[number]:
             task += " " + " ".join(focus[number])
         queues[stage].append((amount, number, spend, task))

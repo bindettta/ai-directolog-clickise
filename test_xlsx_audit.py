@@ -149,6 +149,24 @@ class Audit(TestCase):
         for number in "1234":
             self.assertEqual(page.count(f'id="campaign-{number}"'), 1)
 
+    def test_paid_sales_gate(self):
+        def plan(crm, orders):
+            return self.funnel(crm=crm, orders=orders, checked="yes", cpo="300", cpl="60").split('id="action-plan">')[1].split('</section>')[0]
+        text = plan("1 20", "1 1")
+        self.assertIn("заявка 50.00 ₽, оплаченный заказ · 1000.00 ₽", text)
+        self.assertIn("4 из 20", text)
+        self.assertIn("не увеличивать расход", text)
+        self.assertIn("Даже оплата всех", plan("1 3", "1 0"))
+        self.assertNotIn("Даже оплата всех", plan("1 4", "1 0"))
+        self.assertNotIn("По CRM заявка", plan("1 2", "1 3"))
+
+    def test_pending_contacts_keep_spending_warning(self):
+        for orders, expected in ((1, True), (2, False), (4, False)):
+            page = self.funnel(crm="1 10 5 3", orders=f"1 {orders}", cpo="600")
+            plan = page.split('id="action-plan">')[1].split('</section>')[0]
+            self.assertIn("Исправить данные", plan)
+            self.assertEqual("По текущим оплатам сверх предела 400.00 ₽" in plan, expected)
+
     def test_growth_requires_checks(self):
         fields = dict(orders="1 2", ticket="2000", margin="40")
         self.assertNotIn("Перед тестом роста", self.funnel(**fields))

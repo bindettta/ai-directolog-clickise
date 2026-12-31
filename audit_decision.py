@@ -36,9 +36,18 @@ def search(daily, weeks, last):
             continue
         c,k,g = weeks[prev]
         cost,clicks,goals = weeks[day]
+        if k and clicks and c and cost and not g and not goals:
+            alerts.append(f'<li>С {prev:%d.%m.%Y} за две недели {k+clicks} кликов и {c+cost:.2f} ₽ расхода без конверсий. '
+                          'CPA не определён. Сверьте цели, звонки, задержку учёта и остаток бюджета.</li>')
+            continue
         if not (k and clicks and c and g):
             continue
         pairs += 1
+        if 0 < goals < g and cost*g <= c*goals:
+            alerts.append(f'<li>С {day:%d.%m.%Y}. Конверсии {g} → {goals}, CPA {c/g:.2f} → {cost/goals:.2f} ₽. '
+                          f'Клики {k} → {clicks}, CR {g/k:.2%} → {goals/clicks:.2%}. '
+                          'Сверьте объём с планом и CRM. Если есть недобор, проверьте охват и конверсию до изменения бюджета.</li>')
+            continue
         if goals and cost*g <= c*goals:
             continue
         checks = []
@@ -49,7 +58,7 @@ def search(daily, weeks, last):
             checks.append('CR снизился. Проверьте задержку учёта, звонки, формы, работу сайта и намерение пользователей.')
         alerts.append(f'<li>С {day:%d.%m.%Y}. ' + ' '.join(checks) + ' '
                       + overlap(queries[prev],queries[day]) + '</li>')
-    if not pairs:
+    if not pairs and not alerts:
         return '<p>Для оценки изменения CPA нужны соседние недели с кликами и конверсии в базовой неделе.</p>'
     if not alerts:
         return '<p>В сравнимых парах роста CPA нет. Если стоимость и объём качественных обращений устраивают, сохраните настройки.</p>'
