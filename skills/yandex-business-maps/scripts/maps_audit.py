@@ -16,18 +16,38 @@ MANUAL = ['Часы работы', 'Описание', 'Услуги и това
           'Особенности категории', 'Статистика переходов и действий']
 
 
-def read(cfg):
-    key = cfg['business_id']
-    if type(key) is not int or not 0 < key < 2**63:
-        raise ValueError
+def request_profiles(cfg, params):
     headers = {'Authorization': 'Bearer '+secret(cfg['prefix']+'-direct-token'),
                'Content-Type':'application/json'}
     if cfg.get('login'):
         headers['Client-Login'] = cfg['login']
-    params = {'SelectionCriteria': {'Ids':[key]}, 'FieldNames':['Id','IsPublished','HasOffice',*FIELDS]}
     req = Request(API, json.dumps({'method':'get','params':params}).encode(), headers)
     with build_opener(Stop).open(req, timeout=12) as res:
-        rows = json.load(res)['result']['Businesses']
+        return json.load(res)['result']
+
+
+def branches(cfg):
+    profiles = {}
+    offset = 0
+    for _ in range(20):
+        result = request_profiles(cfg, {'FieldNames':['Id','Name','Address','IsPublished'],
+                                       'Page':{'Limit':1000,'Offset':offset}})
+        for row in result['Businesses']:
+            profiles[row['Id']] = row
+        if 'LimitedBy' not in result:
+            return profiles
+        if result['LimitedBy'] <= offset:
+            raise ValueError
+        offset = result['LimitedBy']
+    raise ValueError('Уточните филиал')
+
+
+def read(cfg):
+    key = cfg['business_id']
+    if type(key) is not int or not 0 < key < 2**63:
+        raise ValueError
+    params = {'SelectionCriteria': {'Ids':[key]}, 'FieldNames':['Id','IsPublished','HasOffice',*FIELDS]}
+    rows = request_profiles(cfg, params)['Businesses']
     if len(rows)!=1 or rows[0]['Id']!=key:
         raise ValueError('Не подтверждён ID филиала')
     return rows[0]
