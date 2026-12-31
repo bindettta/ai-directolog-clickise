@@ -40,6 +40,19 @@ class JuryTest(unittest.TestCase):
                     return response.status, response.read()
                 self.assertEqual(request("/", auth="")[0], 401)
                 self.assertEqual(request("/insights", auth="")[0], 401)
+                self.assertEqual(request("/demo", auth="")[0],401)
+                self.assertEqual(request("/rsya-frames?sample=0",auth="")[0],401)
+                self.assertEqual(request("/demo?case=5")[0],400)
+                self.assertEqual(request("/demo?price=-1")[0],400)
+                for i in range(3):
+                    code, example = request(f"/demo?case={i}&price=3170&risk=site")
+                    self.assertEqual(code,200)
+                    self.assertEqual(example.count(b"<img "),2)
+                    for line in ("3170 ₽","превышен","тестовую заявку","Имитация"):
+                        self.assertIn(line.encode(),example)
+                    self.assertNotIn(b"/owner/",example)
+                for j in range(2):
+                    self.assertIn(b"sample.onload",request(f"/rsya-frames?sample={j}")[1])
                 status, insights = request("/insights")
                 self.assertEqual(status, 200)
                 self.assertIn("Менделеев".encode(), insights)

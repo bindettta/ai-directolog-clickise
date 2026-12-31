@@ -259,6 +259,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <style>.result{{overflow-wrap:anywhere}}article{{background:white;padding:16px;border-radius:10px}}article h3{{color:#174c95;margin:6px 0}}.result summary{{cursor:pointer;padding:16px 0}}body{{font:16px system-ui;max-width:820px;margin:40px auto;padding:0 20px;background:#f7f7f5}}main{{background:#fff;padding:28px;border:1px solid #ddd;border-radius:14px}}h1{{margin-top:0}}.grid{{display:grid;grid-template-columns:1fr 1fr;gap:14px}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}.grid>*{{min-width:0}}label{{display:flex;flex-direction:column;gap:6px;margin-top:14px;font-weight:600}}input,textarea{{font:inherit;padding:10px;border:1px solid #bbb;border-radius:8px}}textarea{{min-height:70px}}button{{margin-top:18px;padding:11px 18px;background:#1f6feb;color:#fff;border:0;border-radius:8px;font-weight:700}}.result{{margin-top:24px;padding:18px;background:#eef4ff;border-radius:10px}}@media(max-width:650px){{.grid{{display:block}}}}</style>
 <main><h1>AI-директолог</h1><p>Локальный черновик • Без запуска рекламы</p>
 <p><a href="/insights#report" target="_blank" rel="noopener">Отчёт собственнику</a> · <a href="/insights#reviews" target="_blank" rel="noopener">Анализ отзывов</a></p>
+{'<p><a href="/demo" style="display:block;padding:18px;background:#074c49;color:white;border-radius:12px;font-weight:bold">Демо для жюри · от цены до проверки бюджета →</a></p>' if jury else ""}
 {jury_example() if jury else ""}
 {xlsx_audit.form(not jury)}
 <form method="get" action="/"><label>Кабинет Директа · demo работает без доступа<select name="account">{choices}</select></label>
@@ -320,8 +321,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         if not self.valid_origin():
             return self.send_error(403)
+        if self.jury and self.path.partition("?")[0] == "/demo":
+            import jury_demo
+            try:
+                return self.reply(jury_demo.page(self.path.partition("?")[2]))
+            except ValueError:
+                return self.send_error(400)
         if self.path == "/insights":
             return self.reply(insights.page())
+        if self.jury and self.path in ("/rsya-frames?sample=0","/rsya-frames?sample=1"):
+            import jury_demo
+            return self.reply(jury_demo.frame(int(self.path[-1])))
         if self.path == "/rsya-frames":
             return self.reply(rsya_frames.PAGE.encode())
         if self.path.split("?")[0] != "/":
