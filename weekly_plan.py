@@ -102,6 +102,47 @@ def save(db,data):
                    [(cur.lastrowid,str(monday+timedelta(days=i)),body) for i,body in items])
 
 
+def followup(db, project, scope, day, current):
+    start = date.fromisoformat(day)
+    if start.toordinal() <= 7:
+        return ''
+    prev = str(start - timedelta(days=7))
+    row = db.execute('SELECT id,inputs FROM weeks WHERE project=? AND scope=? AND monday=?',
+                     (project,scope,prev)).fetchone()
+    if not row:
+        return ''
+    old = json.loads(row[1])
+    cost, leads = numbers(current,'cost'), numbers(current,'leads')
+    before, base = numbers(old,'cost'), numbers(old,'leads')
+    done = db.execute("SELECT COUNT(*) FROM tasks WHERE week=? AND state='Готово'",(row[0],)).fetchone()[0]
+    title = f'<article><strong>Контроль недели с {prev}</strong> · закрыто задач {done}. '
+    if not all((cost,leads,before,base)):
+        note = 'Нужны расход и заявки CRM за обе недели.'
+    elif (cost[0],leads[0]) != (before[1],base[1]):
+        note = 'Данные общей недели расходятся. Сверьте дозревшие заявки, период и атрибуцию.'
+    else:
+        def cpl(i):
+            return f'{cost[i]/leads[i]:.2f} ₽' if leads[i] else 'нет заявок'
+        note = (f'Расход {cost[0]:.2f} → {cost[1]:.2f} ₽. Заявки {int(leads[0])} → {int(leads[1])}. '
+                f'CPL {cpl(0)} → {cpl(1)}. ')
+        cap = numbers(current,'cap')
+        if not done or current.get('quality')!='yes' or old.get('quality')!='yes':
+            note += 'До вывода подтвердите выполнение работ, сопоставимость и качество заявок.'
+        elif not cap or not all(cost):
+            note += 'Сверьте расходы и допустимую цену заявки.'
+        elif not leads[1] or cost[1] > cap[0]*leads[1]:
+            note += 'Остановить рост и проверить воронку.'
+        elif cost[1]>cost[0] and leads[1]<=leads[0]:
+            note += 'Расход вырос без прироста заявок. Отложить увеличение бюджета.'
+        elif cost[1]>cost[0]:
+            marginal = (cost[1]-cost[0])/(leads[1]-leads[0])
+            note += f'Расход на дополнительную заявку {marginal:.2f} ₽. '
+            note += 'Выше цели. Остановить рост.' if marginal>cap[0] else 'Повторить замер после окна атрибуции.'
+        else:
+            note += 'Сверьте результат с контрольной группой и продажами.'
+    return title+note+' Динамика сама по себе не доказывает эффект изменений.</article>'
+
+
 def page(db,today,note=''):
     from owner_dashboard import STYLE
     monday = today+timedelta(days=(-today.weekday())%7)
@@ -122,6 +163,7 @@ def page(db,today,note=''):
         values=json.loads(raw)
         out.extend(f'<p>{label} — {escape(values[k])}</p>' for k,label in FIELDS.items() if values[k])
         out.append('</details>')
+        out.append(followup(db,project,scope,day,values))
         for tid,_,due,body,state,result in rows:
             late = ' · Просрочено' if due<str(today) and state!='Готово' else ''
             out.append(f'<article><strong>{due}{late}</strong><p>{escape(body)}</p><form method=post><input type=hidden name=week value="{key}"><input type=hidden name=task value="{tid}"><select name=state>')

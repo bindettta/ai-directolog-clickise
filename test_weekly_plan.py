@@ -55,3 +55,32 @@ class Weekly(TestCase):
         with TemporaryDirectory() as tmp, patch.object(Path,'home',return_value=Path(tmp)):
             jury.JuryHandler.owner(handler)
             handler.send_error.assert_called_once_with(404)
+
+
+class Followup(TestCase):
+    def setUp(self):
+        self.db=sqlite3.connect(':memory:')
+        self.addCleanup(self.db.close)
+        w.init(self.db)
+        w.save(self.db,BASE)
+        self.db.execute("UPDATE tasks SET state='Готово',result='test' WHERE id=1")
+
+    def compare(self,**changes):
+        return w.followup(self.db,BASE['project'],'01','2026-12-28',
+                          dict(BASE,cost='500 600',leads='12 13')|changes)
+
+    def test_limit(self):
+        self.assertIn('100.00 ₽',self.compare())
+        self.assertIn('Остановить рост',self.compare())
+        self.assertIn('без прироста',self.compare(leads='12 12'))
+        self.assertIn('нет заявок',self.compare(leads='12 0'))
+
+    def test_quality(self):
+        self.assertIn('расходятся',self.compare(cost='490 600'))
+        self.assertIn('сопоставимость',self.compare(quality=''))
+        self.assertIn('Нужны расход',self.compare(leads=''))
+
+    def test_scope_and_render(self):
+        self.assertEqual(w.followup(self.db,'other','01','2026-12-28',BASE),'')
+        w.save(self.db,dict(BASE,monday='2026-12-28',cost='500 600',leads='12 13'))
+        self.assertIn('Контроль недели с 2026-12-21',w.page(self.db,date(2026,12,28)).decode())

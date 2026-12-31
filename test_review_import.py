@@ -54,6 +54,8 @@ class ImportTest(unittest.TestCase):
     def test_claims(self):
         with self.assertRaises(ValueError):
             offers.check_claims('Ремонт за 1 час. Скидка 50%', 'Принимаем велосипеды на ремонт')
+        with self.assertRaises(ValueError):
+            offers.check_claims('Отдых без лишнего шума', 'У каждого дома отдельная терраса')
         offers.check_claims('Скидка 15%', 'Есть скидка 15 %')
         with patch.object(owner_insights.audit_model,'complete',return_value=json.dumps([
             dict(theme='ремонт',reason='долго',ids=[1],search='за 1 час',network='скидка 50%',visual='вело',verify='условия')])):

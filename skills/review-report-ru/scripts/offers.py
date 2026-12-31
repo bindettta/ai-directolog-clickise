@@ -9,6 +9,11 @@ def check_claims(text, evidence):
         value=re.sub(r'(?<=\d)[ \u00a0](?=\d{3}\b)','',value.lower().replace('ё','е'))
         pattern=r'\d+(?:[.,]\d+)?\s*(?:%|₽|руб\w*|час\w*|минут\w*|дн\w*|день|месяц\w*|лет|год\w*)?|\b(?:бесплат\w*|гаранти\w*|скидк\w*|рассроч\w*|подарок)\b'
         return {re.sub(r'\s+','',m).replace(',','.') for m in re.findall(pattern,value)}
+    for pattern in (r'без (?:лишнего )?шума|тихи[йемх]|тишин\w*|звукоизоляци\w*',
+                    r'без доплат|без скрытых платежей|фиксированн\w+ цен\w*',
+                    r'бассейн\w*', r'без очеред\w*'):
+        if re.search(pattern,text,re.I) and not re.search(pattern,evidence,re.I):
+            raise ValueError('Нужно подтверждение преимущества из брифа.')
     if claims(text)-claims(evidence):
         raise ValueError('Цифры или обещания требуют подтверждения в источнике.')
 

@@ -9,6 +9,8 @@ description: "Работа AI-директолога по базе ответо�
 
 ## Подключение сервисов Яндекса
 
+Для Яндекс Бизнеса, карточек организаций и филиалов на Картах используй [yandex-business-maps](../yandex-business-maps/SKILL.md). Без доступа начни с ручного аудита.
+
 При подключении клиента, смене прав или ошибке API сначала открой [yandex-services](../yandex-services/SKILL.md). Из корня проекта проверь только нужные сервисы с отдельным конфигом клиента.
 
     python3 -m integrations.yandex_services /path/to/client.json direct metrika
