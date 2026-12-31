@@ -4,6 +4,93 @@ $('sync').innerHTML='<p>Только для рублёвого кабинета.
 $('out').parentElement.insertAdjacentHTML('beforebegin','<p>Запишите изменения с датами в поле выполненных работ. Внешняя модель получит текст сообщения без ссылки на статистику. Проверьте данные перед отправкой.</p><button id="explain">Добавить анализ ИИ</button><p id="explainNote" role="status"></p>');
 $('custom').insertAdjacentHTML('beforeend','<label>Бриф для ИИ · аудитория, предложение и подтверждённые условия<textarea id="brief" maxlength="2000"></textarea></label><p>После разбора выберите компанию ниже. Внешняя модель получит продукт, бриф и до 60 отзывов выбранной компании с оценками. Уберите имена, контакты и чувствительные сведения.</p>');
 $('company').parentElement.insertAdjacentHTML('afterend','<div id="semantic" hidden><button id="think">Разобрать отзывы с ИИ</button><p id="thinkNote" role="status"></p><div id="answers"></div></div>');
+$('raw').parentElement.insertAdjacentHTML('beforebegin',`
+<details open><summary>Импорт отзывов с Карт или из таблицы</summary>
+<p>JSON расширения Влада, XLSX, CSV, TSV или TXT. До 8 МБ, 20 компаний и 20 000 отзывов. Файл обрабатывается на сервере без сохранения и вызова модели.</p>
+<label>Компания для файла без названия организации<input id="reviewCompany" maxlength="150"></label>
+<label>Файл отзывов<input type="file" id="reviewFile" accept=".json,.xlsx,.csv,.tsv,.txt"></label>
+<details><summary>Настройки таблицы</summary>
+<p>Заголовки «Отзыв», «Оценка», «Дата», «Организация», «ID отзыва». Обязателен только текст. Одинаковые тексты считаются отдельно, повторный ID в одной компании исключается.</p>
+<label>Лист Excel при нескольких вкладках<input id="reviewSheet"></label>
+<label>Нестандартное название столбца с отзывами<input id="reviewColumn"></label></details>
+<button id="reviewLoad">Загрузить и разобрать файл</button>
+<p id="reviewNote" role="status"></p></details>`);
+$('reviewLoad').onclick=async()=>{
+ const file=$('reviewFile').files[0], product=$('product').value.trim(), note=$('reviewNote');
+ invalidate();$('analysis').hidden=true;
+ if(!file||!product||file.size>8388608){note.textContent='Укажите продукт и файл до 8 МБ.';return}
+ const ver=epoch;
+ note.textContent='Читаю файл…';
+ try{
+  const headers={'Content-Type':'application/octet-stream','X-Review-Type':file.name.split('.').pop().toLowerCase()};
+  for(const field of ['Company','Sheet','Column'])headers['X-Review-'+field]=encodeURIComponent($('review'+field).value.trim());
+  const response=await fetch('/owner/insights',{method:'POST',headers,body:file});
+  const data=await response.json();
+  if(ver!==epoch)return;
+  if(!response.ok){note.textContent=data.error||'Проверьте размер и формат файла.';return}
+  analyzeRows(data.rows,product,data.notes);
+  invalidate();note.textContent='Загружено текстов · '+data.rows.length+'. Без оценки учитываются только в общем числе и анализе ИИ.';
+ }catch(e){if(ver===epoch)note.textContent='Ошибка импорта. Проверьте подключение и формат.'}
+};
+$('info').insertAdjacentHTML('afterend','<button id="reviewDownload">Скачать отчёт HTML</button><details><summary>Тексты для анализа ИИ</summary><pre style="white-space:pre-wrap" id="previewReviews"></pre></details>');
+function sampleReviews(){
+ const selected=model.names[$('company').selectedIndex], seen=new Map();
+ for(const [name,score,text] of model.rows||[]){
+  if(name!==selected)continue;
+  if(!seen.has(text))seen.set(text,new Set());
+  seen.get(text).add(score||'без оценки');
+ }
+ const groups=[[],[],[],[]], out=[];
+ for(const [text,scores] of seen){
+  const line=[...scores].join('/')+' · '+text;
+  if(line.length>1500)continue;
+  const slot=scores.has('1')||scores.has('2')?0:scores.has('4')||scores.has('5')?1:scores.has('3')?2:3;
+  groups[slot].push(line)
+ }
+ // Spread each group across the export, including both ends of a date-sorted file.
+ const ordered=groups.map(lines=>{
+  const queue=[[0,lines.length-1]], values=[];
+  for(let i=0;i<queue.length;i++){
+   const [lo,hi]=queue[i];if(lo>hi)continue;
+   const mid=Math.floor((lo+hi)/2);
+   values.push(lines[mid]);queue.push([lo,mid-1],[mid+1,hi])
+  }
+  return values
+ });
+ let size=0;
+ for(let i=0;i<Math.max(...ordered.map(g=>g.length))&&out.length<60;i++){
+  for(const group of ordered){
+   const line=group[i];
+   if(!line||out.length>=60||size+line.length>18000)continue;
+   out.push(line);size+=line.length
+  }
+ }
+ return out;
+}
+function previewReviews(){
+ const rows=sampleReviews();
+ $('previewReviews').textContent=rows.length+' уникальных текстов из '+model.sizes[$('company').selectedIndex]+' записей. Оценки чередуются, частоты смотрите в полной статистике. До 60 текстов, каждый до 1500 символов.\n'+rows.join('\n');
+}
+function reviewReport(){
+ const selected=model.names[$('company').selectedIndex];
+ const payload={names:model.names,sizes:model.sizes,data:model.data,split:model.split,
+  label:'Предварительная разметка по словам и оценкам',title:'Отзывы · '+(model.product||selected),
+  all:'Все компании',heading:'Гипотезы для согласования',note:'Проверьте условия по брифу',
+  search:model===demo?model.search:[],rsya:model===demo?model.rsya:[]};
+ const block=document.createElement('section');
+ put(block,'h2','Данные выгрузки');put(block,'p',$('info').textContent).style.whiteSpace='pre-line';
+ if(model!==demo){
+  put(block,'h2','Гипотезы для проверки · '+selected);
+  for(const id of ['ideas','answers'])block.append($(id).cloneNode(true))
+ }
+ return __REVIEW_TEMPLATE__.replace('@@PAYLOAD@@',()=>JSON.stringify(payload).replaceAll('<','\\u003c'))
+  .replace('</main>',()=>block.outerHTML+'</main>');
+}
+$('reviewDownload').onclick=()=>{
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(new Blob([reviewReport()],{type:'text/html'}));
+ link.download='reviews.html';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000)
+};
 let epoch=0;
 function invalidate(){
  epoch++;$('semantic').hidden=model===demo;$('answers').replaceChildren();
@@ -48,8 +135,7 @@ $('explain').onclick=()=>{
  })
 };
 $('think').onclick=()=>{
- const selected=model.names[$('company').selectedIndex];
- const rows=$('raw').value.trim().split(/\r?\n/).map(x=>x.split('|').map(v=>v.trim())).filter(r=>r[0]===selected).map(r=>r[1]+' · '+r[2]);
+ const rows=sampleReviews();
  if(!rows.length||rows.length>60||!$('brief').value.trim()){$('thinkNote').textContent='Заполните бриф и выберите от 1 до 60 отзывов одной компании.';return}
  request('think','thinkNote',{action:'reviews',rows,product:model.product,brief:$('brief').value},items=>{
  $('answers').replaceChildren();

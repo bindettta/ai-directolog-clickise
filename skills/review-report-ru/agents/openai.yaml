@@ -1,0 +1,4 @@
+interface:
+  display_name: "Отчёт по отзывам"
+  short_description: "Собрать сравнительный HTML по готовой статистике"
+  default_prompt: "Используй $review-report-ru. Собрать сравнительный HTML по готовой статистике по приложенным материалам."

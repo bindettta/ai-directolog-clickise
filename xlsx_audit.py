@@ -149,7 +149,7 @@ def price_scenarios(cost, orders, contribution, target, plan):
     return lines
 
 
-def forecast(cost, n, contribution, target, plan, blocked):
+def forecast(cost, n, contribution, target, plan, blocked, verified):
     if not contribution:
         return ["При нулевой марже положительный расход не окупится. Бюджет на рекламу по марже 0 ₽. Рост отложить."]
     cap = min(contribution, Decimal(target)) if target else contribution
@@ -178,13 +178,17 @@ def forecast(cost, n, contribution, target, plan, blocked):
         lines.append("Для оценки роста нужны расходы и подтверждённые заказы.")
     elif cost >= ceiling:
         lines.append("Рост отложить. Запаса до предела нет.")
+    elif not verified:
+        lines.append("Отложить рост до сверки целей, событий и атрибуции заказов.")
+    elif cost * 120 > cap * n * 100:
+        lines.append("При удорожании заказа на 20% предел будет превышен. До теста проверить дорогие сегменты.")
     else:
         lines.append("Перед тестом роста проверить стабильность цены заказа, сроки оплаты и загрузку отдела продаж. "
                      "Остановить рост, если дополнительные заказы не покрывают расход или превышают целевую цену.")
     return lines
 
 
-def funnel_report(raw, crm, data, unit):
+def funnel_report(raw, crm, data, unit, checked, anomalies):
     orders, target, plans = data or ({}, None, {})
     blocks = []
     for number, rows in raw.items():
@@ -220,9 +224,10 @@ def funnel_report(raw, crm, data, unit):
             lines.append(f"Оценка по среднему чеку · выручка {revenue:.2f} ₽ · маржа до рекламы {gross:.2f} ₽ · расход {cost:.2f} ₽ · маржа после рекламы {net:.2f} ₽.")
             if cost:
                 lines.append(f"ROMI {net/cost:.2%}.")
-            blocked = (n > clicks or bool(counts and (counts[0] > clicks or n > counts[-1]))
-                       or (len(counts) == 3 and counts[1] > counts[2]))
-            lines.extend(forecast(cost, n, ticket * margin / 100, target, plans.get(number), blocked))
+            blocked = bool(crm_issue(counts, n, clicks))
+            verified = checked and not anomalies[number] and clicks and any(
+                Decimal(r["Конверсии"].replace(",", ".")) for r in rows)
+            lines.extend(forecast(cost, n, ticket * margin / 100, target, plans.get(number), blocked, verified))
         blocks.append("<article>" + "<br>".join(map(escape, lines)) + "</article>")
     return ("<h2>Воронка по кампаниям</h2><p>Проценты считаются от предыдущего известного этапа. "
             "Сравнивайте одну группу заявок за одинаковый срок наблюдения, по одному заказу на заявку. "
@@ -420,7 +425,12 @@ def conclusion(channel, items, anomalies):
     spend = sum(v[0] for v in segments.values())
     pending = sorted(((cost, clicks, key) for key, (cost, clicks, goals) in totals.items()
                       if cost and not goals), reverse=True)
+    focus = ""
     if pending:
+        top_cost, top_clicks, key = pending[0]
+        field = "запрос" if search else "площадку"
+        focus = (f"Проверить {field} «{labels[key]}» после завершения атрибуции. "
+                 f"Расход {top_cost:.2f} ₽, кликов {top_clicks}, событий нет.")
         amount = sum(v[0] for v in pending)
         action = ("Сверьте смысл запроса с объявлением и страницей." if search else
                   "Проверьте условия показа на каждой площадке до её отключения.")
@@ -439,7 +449,7 @@ def conclusion(channel, items, anomalies):
                      f"«{escape(group)}» — {goals}, CPA {cost/goals:.2f} ₽. "
                      "Перед ростом бюджета сравните уникальные целевые действия по сегментам.")
     return ('<section id="priorities-' + items[0][0] + '"><h3>Что проверить в первую очередь</h3><ol>'
-            + "".join(f"<li>{step}</li>" for step in steps) + "</ol></section>")
+            + "".join(f"<li>{step}</li>" for step in steps) + "</ol></section>"), focus
 
 
 def group_table(rows):
@@ -489,6 +499,77 @@ def comparisons(rows):
     return "".join(parts)
 
 
+def crm_issue(counts, n, clicks):
+    if (counts and counts[0] > clicks) or (n is not None and n > (counts[-1] if counts else clicks)):
+        return "Сверить период, дубли и повторные заказы. Число действий превышает объём предыдущего этапа."
+    if len(counts) == 3 and counts[1] > counts[2]:
+        return f"Проверить срок первого контакта. Без отметки об обработке · {counts[1]-counts[2]}."
+    return ""
+
+
+def action_plan(raw, crm, data, unit, anomalies, checked, focus):
+    orders, target, _ = data or ({}, None, {})
+    cap = unit[0] * unit[1] / 100 if unit else None
+    if target:
+        cap = min(cap, target) if cap is not None else target
+    queues = [[], [], [], []]
+    for number, rows in raw.items():
+        spend, clicks, events = (sum(Decimal(r[k].replace(",", ".")) for r in rows)
+                                 for k in ("Расход, ₽", "Клики", "Конверсии"))
+        n = int(orders[number]) if number in orders else None
+        counts = crm.get(number, [])
+        issue = crm_issue(counts, n, clicks)
+        amount = spend
+        if anomalies[number] or issue or (spend and not clicks):
+            stage = 0
+            task = issue or ("Разделить цели и исключить дубли событий." if anomalies[number]
+                             else "Проверить списания без кликов и модель оплаты.")
+        elif n is not None and spend and (not n or (cap is not None and spend > n * cap)):
+            stage = 1
+            if cap is not None:
+                amount = spend - cap * n
+                task = f"Сверх предела {amount:.2f} ₽ при {n} заказах. "
+                if cap:
+                    needed = int((spend / cap).to_integral_value(rounding="ROUND_CEILING")) - n
+                    task += f"При том же расходе не хватает заказов · {needed}. "
+            else:
+                task = "Заказов нет. "
+            task += "Сверить оплаты и задержку заказов. До сверки не увеличивать расход."
+        elif not spend:
+            stage, task = 3, "Сверить период и наличие показов."
+        elif n is None:
+            stage = 2
+            task = ("Сверить цель и тестовую отправку. " if not events else "")
+            task += "Сопоставить клики и заявки с оплаченными заказами CRM за тот же период."
+        elif cap is None:
+            stage, task = 2, "Указать целевую цену заказа или чек и маржу для оценки бюджета."
+        elif spend == cap * n:
+            stage, task = 1, "Достигнут предел расходов. Запаса для роста нет."
+            amount = 0
+        elif not checked or not events:
+            stage, task = 2, "Сверить цели Директа и атрибуцию заказов в CRM до изменения расходов."
+        elif spend * 120 > cap * n * 100:
+            stage, task = 3, "При росте цены заказа на 20% предел будет превышен. Проверить дорогие сегменты до теста."
+        else:
+            stage, task = 3, "Проверить устойчивость цены заказа за сопоставимый период и согласовать предел теста."
+        if focus[number]:
+            task += " " + " ".join(focus[number])
+        queues[stage].append((amount, number, spend, task))
+    blocks = ['<section id="action-plan"><h2>План действий по кампаниям</h2>',
+              '<p>Сначала проверьте данные, затем отклонения от меньшего из доступных пределов по марже и цене заказа. '
+              'Превышение не гарантирует экономию. Заказы CRM нельзя распределять по запросам без атрибуции.</p>']
+    if not checked:
+        blocks.append("<strong>До подтверждения целей отложите изменения бюджета.</strong>")
+    for title, queue in zip(("Исправить данные", "Проверить расходы", "Дополнить данные", "Контроль перед тестом"), queues):
+        if not queue:
+            continue
+        blocks.append(f"<h3>{title}</h3><ol>")
+        for _, number, spend, task in sorted(queue, key=lambda x: (-x[0], x[1])):
+            blocks.append(f'<li><a href="#campaign-{number}">№ {number}</a> · расход {spend:.2f} ₽. {escape(task)}</li>')
+        blocks.append("</ol>")
+    return "".join(blocks) + "</section>"
+
+
 def render(product, data, events="", checked=False, economy=None, review=False, orders=None, unit=None, *, ai=False):
     rows = list(read_rows(data))
     if not rows:
@@ -513,10 +594,18 @@ table{border-collapse:collapse;width:100%;text-align:right}td,th{padding:8px;whi
 <a href="/#audit">Другой отчёт</a>''', f'<h1>Аудит · {escape(product)}</h1>',
             escape(rows[0][1]), f' · Строк в отчёте — {len(rows)}',
             '<p>Суммы по строкам могут отличаться от итога из-за округления. Конверсии могут включать несколько целей. Изменений в Директе нет.</p>']
+    conclusions = {}
+    focus = defaultdict(list)
+    for (number, channel), items in groups.items():
+        detail, hint = conclusion(channel, items, anomalies[number])
+        conclusions[number, channel] = detail
+        if hint:
+            focus[number].append(hint)
+    html.append(action_plan(raw, crm, orders, unit, anomalies, checked, focus))
     if orders:
         html.append(order_report(raw, orders))
     if crm or orders:
-        html.append(funnel_report(raw, crm, orders, unit))
+        html.append(funnel_report(raw, crm, orders, unit, checked, anomalies))
     if len(groups) > 1:
         html.append(f'<article>В отчёте несколько кампаний или каналов — {len(groups)}. '
                     'Показатели разделены по номеру и каналу. Не приписывайте общий CPA одной кампании. '
@@ -525,7 +614,11 @@ table{border-collapse:collapse;width:100%;text-align:right}td,th{padding:8px;whi
         cost, clicks, goals = (sum(x[i] for x in items) for i in (4,5,6))
         cpa = f"{cost/goals:.2f} ₽" if goals else "—"
         return f"{cost:.2f} ₽ · кликов {clicks} · конверсий {goals} · CPA {cpa}"
+    linked = set()
     for (number, channel), items in groups.items():
+        if number not in linked:
+            html.append(f'<a id="campaign-{number}" href="#action-plan">К плану действий</a>')
+            linked.add(number)
         html.append(f"<h2>{channel} · № {number}</h2><article>{metrics(items)}</article>")
         sensitivity = cpa_sensitivity(sum(x[4] for x in items), sum(x[6] for x in items), anomalies[number])
         html.append(f"<article><b>Как одно событие влияет на CPA</b><br>{sensitivity}</article>")
@@ -536,7 +629,7 @@ table{border-collapse:collapse;width:100%;text-align:right}td,th{padding:8px;whi
         html.append(comparisons(raw[number]))
         html.append(group_table(raw[number]))
         html.append(audit_trends.render(raw[number], events))
-        html.append(conclusion(channel, items, anomalies[number]))
+        html.append(conclusions[number, channel])
         if channel == "Поиск":
             html.append('<details><summary>Как выбрать объём трафика при ручных ставках</summary>'
                         '<p>Учитывайте нишу и экономику проекта. Ориентир средней цены клика равен '

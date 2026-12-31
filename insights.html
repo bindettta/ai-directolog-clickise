@@ -85,6 +85,8 @@ function draw(){
  const m=model,i=$('company').selectedIndex,topics=$('topics'),ideas=$('ideas');
  topics.replaceChildren();ideas.replaceChildren();
  $('info').textContent=m.names.map((n,j)=>n+' · '+m.sizes[j]+' отзывов'+(m.dates?' · '+m.dates[j]:'')).join('\n')+'\nПериоды могут различаться. Один отзыв может затрагивать несколько тем.';
+ if(m.notes?.length)$('info').textContent+='\n'+m.notes.join('\n');
+ if($('previewReviews'))previewReviews();
  $('info').style.whiteSpace='pre-line';
  const pct=(n,total)=>(100*n/total).toFixed(1)+'%';
  for(let sign=0;sign<2;sign++){
@@ -122,12 +124,16 @@ $('run').onclick=()=>{
  const names=[...new Set(rows.map(r=>r[0]))],product=$('product').value.trim();
  if(!product||names.length>20||rows.length>2000||rows.some(r=>r.length!==3||!r[0]||!r[2]||! /^[1-5]$/.test(r[1]))){
  $('analysis').hidden=true;alert('Укажите продукт и до 2000 строк по образцу, максимум 20 компаний.');return}
+ analyzeRows(rows,product,[])
+};
+function analyzeRows(rows,product,notes){
+ const names=[...new Set(rows.map(r=>r[0]))];
  const sizes=names.map(n=>rows.filter(r=>r[0]===n).length);
  const data=[true,false].flatMap(pos=>rules.map(([title,re])=>[title,names.map(name=>{
- const matches=rows.filter(([company,score,q])=>company===name&&(pos?score>3:score<3)&&re.test(q));
+ const matches=rows.filter(([company,score,q])=>company===name&&(pos?score>3:score>0&&score<3)&&re.test(q));
  return [matches.length,matches.slice(0,3).map(r=>r[2])]
  })]));
- init({names,sizes,data,product,split:rules.length})
+ init({names,sizes,data,product,rows,notes,split:rules.length})
 };
 init(demo);
 function show(){const reviews=location.hash==='#reviews';$('report').hidden=reviews;$('reviews').hidden=!reviews}

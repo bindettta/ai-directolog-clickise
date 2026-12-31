@@ -133,6 +133,39 @@ class Audit(TestCase):
         with self.assertRaises(xlsx_audit.InputError):
             xlsx_audit.economics(dict(crm=b"1 5 2 3"))
 
+    def test_plan_ranking_and_missing_orders(self):
+        rows = [["Поисковый запрос","№ Кампании","Расход, ₽","Клики","Конверсии"],
+                ["q","1","1000","10","1"],["q","2","600","20","2"],
+                ["q","3","3000","30","3"],["q","4","50","1","2"]]
+        status, body = self.upload(self.book(rows), orders="1 2\n2 0", cpo="500",
+                                   ticket="1000", margin="40")
+        self.assertEqual(status, 200)
+        page = body.decode()
+        plan = page.split('id="action-plan">')[1].split('</section>')[0]
+        self.assertEqual([x.split('"')[0] for x in plan.split('href="#campaign-')[1:]], ["4","2","1","3"])
+        self.assertIn("Сверх предела 200.00", plan)
+        self.assertIn("Сопоставить клики", plan)
+        self.assertIn("не хватает заказов · 2", plan)
+        for number in "1234":
+            self.assertEqual(page.count(f'id="campaign-{number}"'), 1)
+
+    def test_growth_requires_checks(self):
+        fields = dict(orders="1 2", ticket="2000", margin="40")
+        self.assertNotIn("Перед тестом роста", self.funnel(**fields))
+        self.assertIn("Перед тестом роста", self.funnel(**fields, checked="yes"))
+        self.assertNotIn("Перед тестом роста", self.funnel(**fields, checked="yes", crm="1 5 4 3"))
+        self.assertIn("При удорожании", self.funnel(**fields, checked="yes", cpo="550"))
+
+    def test_plan_groups_query_and_escapes(self):
+        rows = [["Поисковый запрос","№ Кампании","Расход, ₽","Клики","Конверсии"],
+                ["X","1","200","20","0"],["x","1","10","1","1"],
+                ["&lt;b&gt;","1","60","3","0"],["&lt;b&gt;","1","70","2","0"]]
+        _, body = self.upload(self.book(rows))
+        plan = body.decode().split('id="action-plan">')[1].split('</section>')[0]
+        self.assertIn("«&lt;b&gt;»", plan)
+        self.assertIn("Расход 130.00 ₽, кликов 5", plan)
+        self.assertNotIn("«X»", plan)
+
     def test_orders_full_form(self):
         rows = [["Поисковый запрос","№ Кампании","Расход, ₽","Клики","Конверсии"],
                 ["q","1","100","2","1"],["q","1","200","3","1"],
