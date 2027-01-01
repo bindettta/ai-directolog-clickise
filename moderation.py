@@ -107,6 +107,8 @@ def execute(store,api,item,operation,token=""):
         raise ValueError("Нужна актуальная версия")
     if row["State"]!="SUSPENDED" or date.fromisoformat(row["StartDate"])<=date.today():
         raise ValueError("Сначала остановите кампанию и проверьте будущую дату начала")
+    import review_gate
+    review_gate.review(store.get("current", "brief") or {})
     current=snapshot(api,item)
     key="inspection_"+str(campaign)
     if operation=="inspect":

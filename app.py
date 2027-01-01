@@ -6,6 +6,7 @@ import direct_review
 import moderation
 import launch_flow
 import price_policy
+import review_gate
 from pathlib import Path
 VIDEO_STUDIO = Path(__file__).with_name("video_studio.html").read_text()
 import performance
@@ -129,7 +130,7 @@ def preview(draft):
     checks = draft["Перед запуском"]
     budget = " · ".join(f"{esc(channel)} {amount:,} ₽".replace(",", " ")
                         for channel, amount in settings["Бюджет на неделю, ₽"].items())
-    structure = price_policy.summary(draft)
+    structure = price_policy.summary(draft) + review_gate.panel(draft)
     for card in draft["Структура кампаний"]["Кампании"]:
         structure += f'<h4>{esc(card["Канал"])} · {card["На неделю"]} ₽ в неделю</h4>'
         if "Пробная сборка" in card:
@@ -228,7 +229,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
     choices = "".join(f'<option {"selected" if x == account else ""}>{esc(x)}</option>'
                       for x in projects.profiles())
     options = "".join(f'<label>{label}<textarea name="{key}">{esc(extra.get(key, ""))}</textarea></label>' + (price_policy.form(extra) if key=="price" else "")
-                      for key, label in [*launch_flow.FIELDS, ("phrases", "Фразы по одной на строку"), ("exclusions", "Минус-фразы по одной на строку"), ("benefit", "Подтверждённое преимущество"),
+                      for key, label in [*launch_flow.FIELDS, *review_gate.FIELDS, ("phrases", "Фразы по одной на строку"), ("exclusions", "Минус-фразы по одной на строку"), ("benefit", "Подтверждённое преимущество"),
                          ("price", "Подтверждённая цена услуги, ₽ · целое число для всех групп. Оставьте пустым при разных тарифах"),
                          ("links", "Быстрые ссылки, до 8 строк. Заголовок | Описание | URL"),
                          ("callouts", "Уточнения по одному на строку, до 25 символов"),
@@ -444,6 +445,11 @@ class Handler(BaseHTTPRequestHandler):
         controls = ""
         store.put("current", "empty_ticket", None)
         audit = audit_brief(brief)
+        try:
+            offer, findings = review_gate.review(values)
+        except ValueError as exc:
+            audit["errors"].append(str(exc))
+            audit["ready"] = False
         region = values.get("region", "")
         if self.path == "/demand" and not re.fullmatch("[1-9][0-9]{0,9}", region):
             audit["errors"].append("Какой числовой ID региона Яндекса использовать для Wordstat?")
@@ -453,10 +459,13 @@ class Handler(BaseHTTPRequestHandler):
             audit["errors"].append("Укажите подтверждённую цену целым числом от 1 до 999999999 ₽.")
             audit["ready"] = False
         previous = store.get("current", "brief")
+        if values.get("proof") and previous and previous.get("proof")==values["proof"] and previous.get("benefit")!=values.get("benefit",""):
+            audit["errors"].append("Преимущество изменилось. Обновите подтверждение и источник.")
+            audit["ready"]=False
         money=r"(?<![0-9])([0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,]([0-9]{1,2}))?\s*(?:₽|руб|р(?![а-яё])|RUB)"
         prior=(previous or {}).get("price")
         for field in ("benefit","links","callouts","niche","brand","custom","materials","audience"):
-            amounts=re.findall(money,values.get(field,""),re.I)
+            amounts=re.findall(money,offer if field=="benefit" and audit["ready"] else values.get(field,""),re.I)
             if any((price and (str(int("".join(n.split())))!=price or int(frac or 0))) or
                    (not price and prior and "".join(n.split())==prior) for n,frac in amounts):
                 audit["errors"].append("В материалах другая или прежняя цена. Сверьте поле «"+field+"».")
@@ -473,15 +482,17 @@ class Handler(BaseHTTPRequestHandler):
                 current["status"]="Повторная проверка"
                 store.put("current","control",current)
         if audit["ready"]:
-            draft = build(brief, **{k: values.get(k, "") for k in ("phrases", "benefit", "exclusions")})
+            draft = build(brief, benefit=offer, phrases=values.get("phrases",""), exclusions=values.get("exclusions",""))
+            draft["Проверка решений"] = findings
             source = {key: values.get(key, "") for key in (*FIELDS, "phrases", "benefit", "exclusions")}
             source.update({k:values.get(k,"") for k,_ in launch_flow.FIELDS})
+            source.update({k:values.get(k,"") for k,_ in review_gate.FIELDS})
             source["price"] = price
             source.update(price_policy.settings(values))
             legacy=source["price_mode"]=="all" and source["price_type"]=="fixed"
             if price and legacy:
                 apply_price(draft, price)
-            launch_flow.enrich(draft,source if legacy else dict(source,price=""))
+            launch_flow.enrich(draft,dict(source,benefit=offer,price=price if legacy else ""))
             if price and not legacy:
                 price_policy.apply(draft,source)
             local = {k: values.get(k, "") for k in ("approved_limits", "candidate_limits", "segment_history", "rsya_terms", "rsya_sites", "rsya_interests", "links", "callouts", "share", "hours", "counter", "objective", "cpa", "confirmed")}
@@ -514,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
             demand_id = revision([account, project, brief.niche, brief.geography, region])
             try:
                 if self.path == "/landing":
-                    store.put(version, "site", preflight.inspect_site(source, version))
+                    store.put(version, "site", preflight.inspect_site(dict(source,benefit=offer), version))
                 elif self.path == "/pagespeed":
                     store.put(version, "psi", pagespeed.check(brief.website, version))
                 elif self.path in ("/demand", "/suggest"):
@@ -524,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif self.jury and not self.server.quota.reserve(self.path):
                         draft["Ошибка сервиса"] = "Лимит запросов исчерпан. Локальный черновик доступен."
                     else:
-                        value = demand(brief.niche, region=region) if kind == "demand" else propose(source)
+                        value = demand(brief.niche, region=region) if kind == "demand" else propose({**{k:v for k,v in source.items() if k not in dict(review_gate.FIELDS)}, "benefit":offer})
                         store.put(key, kind, value)
             except (RuntimeError, ValueError, TypeError, KeyError, IndexError, OSError):
                 draft["Ошибка сервиса"] = "Запрос не выполнен. Показаны последние сохранённые результаты этой версии."
@@ -569,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
                 for task in draft["ТЗ на креативы"]:
                     task["Цена"] = price + " ₽"
             for task in draft["ТЗ на креативы"]:
-                task["Преимущество"] = source["benefit"]
+                task["Преимущество"] = offer
                 task["Бренд"] = source["brand"]
                 task["Материалы"] = source["materials"]
                 task["Условия"] = source["custom"]

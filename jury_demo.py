@@ -57,6 +57,10 @@ def page(query):
     risk = args.get("risk",["lag"])[0]
     if risk not in RISKS and risk != "none":
         raise ValueError
+    import review_gate
+    orders = number("orders",min(3,leads),0,leads)
+    margin = number("margin",4000,0,999999999)
+    _, economics = review_gate.review(dict(economy=f"{spend}|200|2|500|{leads}|{orders}|{margin}"))
     old,before,_ = build(i,"1500")
     draft,ad,summary = build(i,price)
     search,network = draft["Структура кампаний"]["Кампании"]
@@ -90,8 +94,11 @@ button{{cursor:pointer;margin-bottom:0;font-weight:650}}a{{color:#076460}}img{{w
 <form method=get action="/demo#result"><section><div class=grid><label>Бизнес<select name=case>{choices}</select></label>
 <label>Новая цена услуги, ₽<input type=number min=1 max=999999999 name=price required value={price}></label>
 <label>Расход за неделю, ₽<input type=number name=spend min=0 max=99999999 required value={spend}></label>
-<label>Заявки за неделю<input type=number name=leads min=0 max=9999999 required value={leads}></label></div>
+<label>Заявки за неделю<input type=number name=leads min=0 max=9999999 required value={leads}></label>
+<label>Оплаты из заявок<input type=number min=0 name=orders value={orders}></label>
+<label>Маржа с заказа до рекламы, ₽<input type=number min=0 name=margin value={margin}></label></div>
 <label>Что могло повлиять на результат<select name=risk>{risks}</select></label><button>Пересчитать кампанию</button></section></form>
+<section><h2>Экономика недели</h2>{escape(economics[0])}<p>Включены 200 ₽ на API и два часа работы по 500 ₽. Учебные значения. Учитываем одну оплату на заявку.</p></section>
 <section id=result><small>01 / ОБЪЯВЛЕНИЯ</small><h2>{CASES[i]} · Новороссийск</h2>
 <div class=grid><div>Было · 1 500 ₽<hr>{card(before)}</div><div>Новый расчёт<hr>{card(ad)}</div></div>
 <aside>{"Версия брифа изменилась. Объявления и изображения нужно согласовать заново." if changed else "Цена не изменилась."}</aside>

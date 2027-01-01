@@ -63,6 +63,8 @@ def submit(values):
     state = store.get("current","control")
     if state and (state["version"] != version or state["status"] != "Согласовано"):
         raise ValueError("Передача остановлена")
+    import review_gate
+    review_gate.review(store.get("current", "brief") or {})
     store.claim("empty_ticket", approval)
     if store.get("current", "empty_pending"):
         return "Неизвестен результат предыдущей записи. Сначала сверьте кабинет вручную."

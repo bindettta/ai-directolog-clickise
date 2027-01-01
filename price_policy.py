@@ -31,7 +31,8 @@ def decision(segment,terms,data):
         return "hide","Стоимость зависит от условий заказа."
     if data["price_mode"]=="off":
         return "hide","Вставка отключена."
-    if data["price_history"]!="unknown":
+    scope=[x.strip().casefold() for x in data.get("price_scope","").split("|")]
+    if data["price_history"]!="unknown" and scope==[data.get("niche","").strip().casefold(),data.get("geography","").strip().casefold(),segment.casefold()]:
         return data["price_history"],"По указанным результатам прошлых тестов продаж и маржи."
     if segment=="Стоимость":
         return "show","Покупатель прямо спрашивает цену."

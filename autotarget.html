@@ -1,0 +1,76 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Автотаргетинг · Clickise</title>
+<style>body{max-width:860px;margin:auto;padding:20px;background:#eff4f7;color:#152943;font:16px/1.5 system-ui}section,fieldset{background:white;border:1px solid #ccdbe2;border-radius:16px;padding:16px;margin:12px 0;min-width:0}label{display:block;margin:10px 0}button,a{color:#006556}button,select,input{font:inherit;padding:8px;max-width:95%}button{background:#006556;color:white;border:0;border-radius:8px;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}#arms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:12px}</style>
+<a href="/owner/center">← Центр управления</a>
+<h1>Автотаргетинг на Поиске</h1>
+<section>ЕПК · Черновик без запуска. Пример для магазина диванов.
+<div id="guide"></div>Фильтр брендов задайте одинаково в обеих кампаниях. Сверьте примеры запросов в Директе, минус-фразы, географию, ставки, объявления и цели.</section>
+<label>Название теста <input id="title" maxlength="80" placeholder="Диваны · Краснодар"></label>
+<div id="arms"></div>
+<section><strong>План эксперимента</strong><pre id="plan"></pre><button id="save">Скачать JSON</button>
+<p>Создайте A/B-эксперимент в Директе с непересекающимися аудиториями 50/50. Меняйте только один фактор. До старта зафиксируйте срок, лимит и основную метрику. Проверьте долю качественных заявок, маржу после расходов и отчёт по категориям запросов.</p></section>
+<section><h2>Журнал A/B</h2>Данные хранятся в этом браузере. Закрывайте раунд после окончания срока и учёта отложенных оплат. При недостатке данных оставьте контроль.
+<label>Результат по отчёту Директа <select id="result"><option>Нет вывода</option><option>A</option><option>B</option></select></label>
+<label>Итоги и основание решения <input id="note" maxlength="300"></label>
+<button id="next">Записать и подготовить следующий тест</button>
+<pre id="history"></pre></section>
+<script>
+const el=id=>document.getElementById(id)
+const types={
+'Целевые':'прямое совпадение с предложением · купить диван',
+'Узкие':'уточняют предложение · купить синий угловой диван, если он есть в наличии',
+'Широкие':'более общая потребность · мебель для гостиной',
+'Альтернативные':'замена для той же задачи · купить кресло-кровать',
+'Сопутствующие':'дополнение к товару · купить чехол для дивана'}
+const names=Object.keys(types)
+for(const name of names)el('guide').insertAdjacentHTML('beforeend','<p><b>'+name+'</b> — '+types[name]+'</p>')
+for(const arm of ['A','B']){
+ el('arms').insertAdjacentHTML('beforeend','<fieldset id="'+arm+'"><legend>Кампания '+arm+' · 50%</legend>'+
+ names.map((n,i)=>'<label><input type="checkbox" '+(i<2?'checked':'')+'>'+n+'</label>').join('')+
+ '<select><option>В одной группе</option><option>Отдельные группы</option></select></fieldset>')
+}
+el('B').querySelector('select').selectedIndex=1
+function read(id){
+ const selected=names.filter((n,i)=>el(id).querySelectorAll('input')[i].checked)
+ return el(id).querySelector('select').selectedIndex?selected.map(n=>[n]):selected.length?[selected]:[]
+}
+function build(){
+ const A=read('A'),B=read('B')
+ if(!A.length||!B.length)throw Error('Выберите хотя бы одну категорию в каждой кампании.')
+ if(JSON.stringify(A)===JSON.stringify(B))throw Error('Варианты совпадают. Измените B.')
+ const same=JSON.stringify(A.flat())===JSON.stringify(B.flat())
+ if(!same&&(A.length>1&&B.flat().length>1&&B.length===1||B.length>1&&A.flat().length>1&&A.length===1))throw Error('Сравните либо состав, либо способ группировки.')
+ return {name:el('title').value.trim(),channel:'ЕПК · Поиск',split:[50,50],factor:same?'Группировка':'Состав категорий',A,B}
+}
+function show(){
+ try{const p=build()
+ el('plan').textContent=p.factor+'\n'+['A','B'].map(k=>p[k].map((g,i)=>k+(i+1)+' · '+g.join(' + ')).join('\n')).join('\n')
+ }catch(e){el('plan').textContent=e.message}
+}
+el('arms').onchange=show
+show()
+el('save').onclick=()=>{
+ try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(build(),null,2)],{type:'application/json'}));a.download='clickise-ab.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}catch(e){alert(e.message)}
+}
+const key='clickise.ab.v1'
+function log(){return JSON.parse(localStorage.getItem(key)||'[]')}
+function historyList(){el('history').textContent=log().slice().reverse().map(r=>[r.date,r.name,r.A.join(' / ')+' против '+r.B.join(' / '),r.result,r.note].join(' · ')).join('\n\n')}
+el('next').onclick=()=>{
+ try{
+ const p=build(),result=el('result').value,note=el('note').value.trim()
+ if(!note||!p.name)throw Error('Заполните название теста и основание решения.')
+ const rows=log()
+ rows.push({...p,result,note,date:new Date().toISOString().slice(0,10)})
+ localStorage.setItem(key,JSON.stringify(rows))
+ const control=p[result]||p.A
+ const index=rows.filter(r=>r.name===p.name).length%names.length
+ const challenger=control.flat().length===1?[...control.flat(),names[(names.indexOf(control.flat()[0])+1+index%4)%5]]:control.flat().filter((n,i)=>i!==index%control.flat().length)
+ for(const id of ['A','B']){
+ el(id).querySelectorAll('input').forEach((box,i)=>box.checked=(id==='A'?control.flat():challenger).includes(names[i]))
+ el(id).querySelector('select').selectedIndex=Number(control.length>1)
+ }
+ el('note').value='';el('result').selectedIndex=0;show();historyList()
+ }catch(e){alert(e.message)}
+}
+historyList()
+</script></html>

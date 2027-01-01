@@ -76,7 +76,7 @@ def page(root=None, today=None):
         accounts.setdefault(path.name[len('report-bot-'):],[])
     parts=[f'<meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>Центр управления</title><style>{STYLE}',
            'details{padding:14px;background:white;margin:10px 0;border-radius:14px;overflow-wrap:anywhere}summary{cursor:pointer;font-weight:650}input{width:100%;padding:12px;box-sizing:border-box;font:inherit}li{margin:12px 0}li a{padding:0;text-decoration:underline;color:#51356b}main{overflow-wrap:anywhere}</style>',
-           f'<header>AI-директолог · {today:%d.%m.%Y} МСК</header><h1>Центр управления</h1><nav>']
+           f'<header>AI-директолог · {today:%d.%m.%Y} МСК</header><h1>Центр управления</h1><nav><a href="/owner/autotarget">Автотаргетинг и A/B</a>']
     for path,label in [('creatives','Креативы РСЯ'),('client','Клиенты'),('business','Яндекс Бизнес'),('','Директ'),('week','План недели'),('history','Решения'),('market','Конкуренты и оценки'),('insights#planning','Прогноз'),('insights#report','Отчёты'),('telegram','Telegram')]:
         parts.append(f'<a href="/owner/{path}">{label}</a>')
     parts.append('</nav>')

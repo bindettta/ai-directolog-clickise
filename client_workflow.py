@@ -37,6 +37,8 @@ def page(v):
     project = v["project"]
     store = projects.Project(v["account"], project)
     state = store.get("current", "interview") or dict(answers={}, include=[], omit=[])
+    if "competitors" not in state["include"] and "competitors" not in state["omit"]:
+        state["include"].append("competitors")
     action = v.get("action")
     if action == "report":
         kind = v["kind"]
