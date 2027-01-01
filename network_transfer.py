@@ -67,6 +67,22 @@ def transfer(api, campaign, name, groups, store):
     return summary
 
 
+def reviewed_package(project,export,groups,name,campaign):
+    state=project.get("current","control")
+    if not state or state!=export.get("Контроль передачи") or state["status"]!="Согласовано":
+        raise ValueError("Нужно актуальное согласование в проекте")
+    version=state["version"]
+    network, = [c for c in export["Структура кампаний"]["Кампании"] if c["Канал"]=="РСЯ"]
+    if (project.get(version,"reviewed_network")!=network or
+        project.get(version,"approved_ext")!=export.get("Расширения для всех вариантов · на проверку") or
+        project.get(version,"approved_ads")!=export.get("Варианты объявлений")):
+        raise ValueError("Пакет РСЯ изменился после согласования")
+    ad=groups[0]["TextAds"][0]
+    if not any((ad["Title"],ad["Text"])==(x["Заголовок"],x["Текст"]) for x in project.get(version,"approved_ads")):
+        raise ValueError("Выберите утверждённые заголовок и текст из одного варианта")
+    return dict(account=project.key[0],project=project.key[1],name=name,campaign=campaign,state=state,groups=groups)
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser()
@@ -74,12 +90,14 @@ def main():
     parser.add_argument("campaign", type=int)
     for field in ("account", "name", "title", "text", "image"):
         parser.add_argument("--" + field, required=True)
-    parser.add_argument("--submit", action="store_true")
+    actions=parser.add_mutually_exclusive_group()
+    actions.add_argument("--submit", action="store_true")
+    actions.add_argument("--approve", action="store_true")
     args = parser.parse_args()
     export = json.loads(args.export.read_text())
     groups = prepare(export, args.title, args.text, args.image)
     print(json.dumps(groups, ensure_ascii=False, indent=2))
-    if not args.submit:
+    if not args.submit and not args.approve:
         return
     if (args.account == "demo" or args.account != os.getenv("CLICKISE_NETWORK_DRAFT_LOGIN")
             or args.campaign <= 0):
@@ -87,17 +105,23 @@ def main():
     if export.get("Кабинет Директа") != args.account:
         raise ValueError("Кабинет не совпадает с экспортом")
     project = Project(args.account,export["Проект"])
-    state = project.get("current","control")
-    if not state or state!=export.get("Контроль передачи") or state["status"]!="Согласовано":
-        raise ValueError("Нужно актуальное согласование в проекте")
-    network, = [c for c in export["Структура кампаний"]["Кампании"] if c["Канал"]=="РСЯ"]
-    if project.get(state["version"],"reviewed_network")!=network:
-        raise ValueError("Пакет РСЯ изменился после согласования")
+    package=reviewed_package(project,export,groups,args.name,args.campaign)
+    state=package["state"]
+    key="approved_rsya_"+str(args.campaign)
+    if args.approve:
+        if input("Для отдельного согласования введите хеш проверенного изображения: ")!=args.image:
+            raise ValueError("Отменено")
+        project.put("current",key,package)
+        print("Пакет согласован. Записи в Директ не было.")
+        return
     store = Project(args.account, "network")
     phrase = f"{args.account} {args.campaign} {args.name}"
     if input(f"Для записи введите «{phrase}» полностью: ") != phrase:
         raise ValueError("Отменено.")
     api = YandexDirectClient(secret("YANDEX_DIRECT_OAUTH_TOKEN"), args.account, base_url=ENDPOINT)
+    if reviewed_package(project,export,groups,args.name,args.campaign)!=package:
+        raise ValueError("Согласование изменилось")
+    project.claim(key,package)
     print(transfer(api, args.campaign, args.name, groups, store))
     from moderation import register
     register(project,state["version"],args.campaign,args.name,groups,"Ads_",store,f"network-{args.campaign}")

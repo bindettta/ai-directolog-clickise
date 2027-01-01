@@ -74,12 +74,75 @@ class Flow(TestCase):
         self.item=self.store.get("current","direct_7")
         self.row=dict(Id=7,Name="sample",State="SUSPENDED",Status="DRAFT",StartDate="2099-01-01")
         self.api=Mock(client_login="one",base_url="https://example.test")
-    def test_moderation(self):
+    def inspection(self):
         self.fixture()
-        self.api.http.post.side_effect=[{"result":r} for r in [dict(Campaigns=[self.row]),dict(Ads=[dict(Id=3,CampaignId=7,Status="DRAFT")]),dict(ModerateResults=[dict(Id=3)]),dict(Campaigns=[self.row])]]
-        self.assertIn("принял",m.execute(self.store,self.api,self.item,"moderate"))
+        self.item["groups"]=[dict(AdGroup=dict(Name="g",RegionIds=[43]),Keywords=["ремонт"],TextAds=[dict(Title="Сервис",Text="Цена",Href="https://example.org")])]
+        self.store.put("current","direct_7",self.item)
+        self.row["UnifiedCampaign"]={"BiddingStrategy":{"Search":{"BiddingStrategyType":"HIGHEST_POSITION"}}}
+        self.reads=[dict(Campaigns=[self.row]),dict(Campaigns=[self.row]),
+            dict(AdGroups=[dict(Id=1,CampaignId=7,Name="g",RegionIds=[43])]),
+            dict(Keywords=[dict(Id=2,CampaignId=7,AdGroupId=1,Keyword="ремонт")]),
+            dict(Ads=[dict(Id=3,CampaignId=7,AdGroupId=1,Status="DRAFT",TextAd=dict(Title="Сервис",Text="Цена",Href="https://example.org"))])]
+        self.api.http.post.side_effect=[{"result":r} for r in self.reads]
+        m.execute(self.store,self.api,self.item,"inspect")
+        return self.store.get("current","inspection_7")[0]
+
+    def test_moderation(self):
+        token=self.inspection()
+        self.api.http.post.side_effect=[{"result":r} for r in self.reads+[dict(ModerateResults=[dict(Id=3)]),dict(Campaigns=[self.row])]]
+        self.assertIn("принял",m.execute(self.store,self.api,self.item,"moderate",token))
         self.assertIn("moderation_seconds",self.store.get("current","worklog"))
         with self.assertRaises(ValueError):self.store.reserve("moderation-7")
+
+    def test_live_changes(self):
+        token=self.inspection()
+        for change in ("budget","text"):
+            if change=="budget":
+                self.row["DailyBudget"]={"Amount":999}
+            else:
+                self.row.pop("DailyBudget")
+                self.reads[-1]["Ads"][0]["TextAd"]["Text"]="Подмена"
+            self.api.http.post.side_effect=[{"result":r} for r in self.reads]
+            with self.assertRaises(ValueError):m.execute(self.store,self.api,self.item,"moderate",token)
+        self.assertTrue(all(c.args[2]["method"]=="get" for c in self.api.http.post.call_args_list))
+
+    def test_stale(self):
+        v=self.export()["Контроль передачи"]["version"]
+        self.export(price="2300",budget="12000")
+        with self.assertRaisesRegex(AssertionError,"409"):
+            self.export(control_version=v,control="approve")
+        self.assertEqual(self.store.get("current","brief")["price"],"2300")
+        self.assertEqual(self.store.get("current","control")["limit"],12000)
+
+    def test_inline_spend(self):
+        v=self.export()["Контроль передачи"]["version"]
+        for raw in ("10000","10500","abc"):
+            state=self.export(control_version=v,control="approve",actual_spend=raw)["Контроль передачи"]
+            self.assertNotEqual(state["status"],"Согласовано")
+
+    def test_repeat_price(self):
+        self.export()
+        self.export(price="2300")
+        page=test_campaign_checks.Rehearsal.post(self,"/",dict(self.data,price="2300",callouts="Всего 1 500 р."))
+        self.assertIn("прежняя цена",page)
+
+    def test_manual_region(self):
+        geo=dict(geography="Тестовый город",region="24")
+        v=self.export(**geo,geo_checked="yes")["Контроль передачи"]["version"]
+        self.assertEqual(self.export(**geo,control="approve",control_version=v)["Контроль передачи"]["status"],"Согласовано")
+        self.assertNotIn("Пакет Поиска для проверки",str(self.export(geography="Другой",region="abc",geo_checked="yes")))
+
+    def test_image_binding(self):
+        import network_transfer as n
+        v=self.export()["Контроль передачи"]["version"]
+        d=self.export(control="approve",control_version=v)
+        ad=d["Варианты объявлений"][0]
+        def make(image,title=ad["Заголовок"]):
+            return n.reviewed_package(self.store,d,n.prepare(d,title,ad["Текст"],image),"test",7)
+        self.store.put("current","approved_rsya_7",make("first"))
+        with self.assertRaises(ValueError):self.store.claim("approved_rsya_7",make("second"))
+        with self.assertRaises(ValueError):make("first","Другой")
+        self.store.claim("approved_rsya_7",make("first"))
     def test_reject(self):
         self.fixture()
         self.api.http.post.return_value={"result":{"Campaigns":[dict(self.row,State="ON")]}}
@@ -91,6 +154,7 @@ class Flow(TestCase):
     def test_guard(self,stats):
         self.fixture()
         m.submit(dict(account="one",project="audit",campaign_id="7",confirm="sample",version="v",operation="arm",cap="900"))
+        self.export(price="2500")
         stats.return_value={7:(200,12,920)}
         self.api.http.post.side_effect=[{"result":r} for r in [dict(Campaigns=[dict(self.row,State="ON")]),dict(SuspendResults=[dict(Id=7)]),dict(Campaigns=[self.row])]]
         self.assertIn("подтверждена",m.guard(self.store,self.api,self.item,"test",date.today()))

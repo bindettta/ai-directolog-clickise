@@ -277,9 +277,10 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
 <p><a href="#studio">Собрать видеокреатив РСЯ из брифа ↓</a></p><form id="campaign" method="post" action="/">
 <input type="hidden" name="account" value="{esc(account)}"><input type="hidden" name="project" value="{esc(project)}">
 
+<input type=hidden name=base_revision value="{esc(extra.get('base_revision','new'))}">
 <div class="grid">{fields}</div>{textareas}{options}
 <label>ID региона Яндекса для Wordstat (сверьте с географией)<input name="region" inputmode="numeric" value="{esc(extra.get('region',''))}"></label>
-<label><input type=checkbox name=geo_checked value=yes> Сверил ID города вне локального справочника с Директом</label>
+<label><input type=checkbox name=geo_checked value=yes {"checked" if extra.get("geo_checked")=="yes" else ""}> Сверил ID города вне локального справочника с Директом</label>
 {launch_flow.TIMER}{CONTROLS}{controls}<br><button formnovalidate>Проверить бриф</button>
 <button>Собрать черновик</button><button formaction="/export">Скачать локальный черновик JSON</button>
 {external}</form>
@@ -353,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send_error(400)
         fields = store.get("current", "brief") or {}
-        fields.update(account=account, project=project)
+        fields.update(account=account, project=project, base_revision=store.get("current","revision") or "new")
         self.reply(render(Brief(**{k: fields.get(k, "") for k in FIELDS}), extra=fields, jury=self.jury, services=self.services))
 
     def do_POST(self):  # noqa: N802
@@ -386,6 +387,8 @@ class Handler(BaseHTTPRequestHandler):
                     note = moderation.submit(values) if self.path=="/moderation" else direct_review.submit(values)
                 except (KeyError, ValueError, RuntimeError, OSError, TypeError, IndexError):
                     return self.reply("Проверьте подтверждение и состояние кабинета перед повтором.".encode(), 409)
+                if self.path=="/moderation" and values.get("operation")=="inspect":
+                    return self.reply(('<meta charset="utf-8">'+note).encode())
                 return self.reply(('<meta charset="utf-8">'+esc(note)).encode())
             if self.path == "/monthly":
                 return self.reply(*monthly.page(values))
@@ -424,6 +427,17 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, RuntimeError, OSError):
                 note = "Чтение не подтверждено. Проверьте выбор кабинета и доступ OAuth."
             return self.reply(render(brief, "<section class='result'>" + note + "</section>", values))
+        saved = store.get("current","control") or {}
+        current_revision = store.get("current","revision") or "new"
+        if (values.get("base_revision",current_revision)!=current_revision or
+                (values.get("control_version") and values["control_version"]!=saved.get("version"))):
+            error="Проект уже изменён. Откройте свежий бриф. Данные не перезаписаны."
+            if self.path=="/export":
+                self.send_response(409)
+                self.send_header("Content-Type","application/json; charset=utf-8")
+                self.end_headers()
+                return self.wfile.write(json.dumps({"error":error},ensure_ascii=False).encode())
+            return self.reply(('<meta charset=utf-8>'+error+' <a href="/">К проектам</a>').encode(),409)
         controls = ""
         store.put("current", "empty_ticket", None)
         audit = audit_brief(brief)
@@ -436,12 +450,20 @@ class Handler(BaseHTTPRequestHandler):
             audit["errors"].append("Укажите подтверждённую цену целым числом от 1 до 999999999 ₽.")
             audit["ready"] = False
         previous = store.get("current", "brief")
-        old_price = (previous or {}).get("price")
-        if old_price and old_price != price:
-            old_money = r"(?<![0-9])" + r"\s*".join(re.escape(c) for c in old_price) + r"(?:[.,]00)?\s*(?:₽|руб|р(?![а-яё])|RUB)"
-            if any(re.search(old_money, values.get(k, ""), re.I) for k in ("benefit","links","callouts","niche","brand","custom","materials")):
-                audit["errors"].append("В материалах осталась прежняя цена. Сверьте преимущество, продукт, уточнения и быстрые ссылки.")
-                audit["ready"] = False
+        money=r"(?<![0-9])([0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,]([0-9]{1,2}))?\s*(?:₽|руб|р(?![а-яё])|RUB)"
+        prior=(previous or {}).get("price")
+        for field in ("benefit","links","callouts","niche","brand","custom","materials","audience"):
+            amounts=re.findall(money,values.get(field,""),re.I)
+            if any((price and (str(int("".join(n.split())))!=price or int(frac or 0))) or
+                   (not price and prior and "".join(n.split())==prior) for n,frac in amounts):
+                audit["errors"].append("В материалах другая или прежняя цена. Сверьте поле «"+field+"».")
+                audit["ready"]=False
+        pair=[brief.geography.strip().casefold(),region]
+        last_pair=store.get("current","geo_pair")
+        if last_pair==pair and "geo_checked" not in values and "base_revision" not in values:
+            values["geo_checked"]="yes"
+        if last_pair and last_pair!=pair:
+            values.pop("geo_checked",None)
         if not audit["ready"]:
             current = store.get("current","control")
             if current:
@@ -480,7 +502,8 @@ class Handler(BaseHTTPRequestHandler):
             version = draft["Версия брифа"]
             draft["Кабинет Директа"] = account
             draft["Проект"] = project
-            store.put("current", "brief", {**source, **local, "region": region})
+            store.put("current","geo_pair",pair if values.get("geo_checked")=="yes" else None)
+            store.put("current", "brief", {**source, **local, "region": region,"geo_checked":values.get("geo_checked","")})
             demand_id = revision([account, project, brief.niche, brief.geography, region])
             try:
                 if self.path == "/landing":
@@ -564,9 +587,17 @@ class Handler(BaseHTTPRequestHandler):
                 int(re.sub(r"\D","",brief.budget)),values,changes)
             if geo_issue or not region:
                 state["status"]="Сверить регион"
+            elif not layout["Кампании"] or any(not c.get("Пакет "+c["Канал"].replace("Поиск","Поиска")+" для проверки") for c in layout["Кампании"]):
+                state["status"]="Пакет не готов"
+            import secrets
+            if self.path!="/export" or values.get("control") or changes or not previous or values.get("actual_spend"):
+                values["base_revision"]=secrets.token_hex(12)
+                store.put("current","revision",values["base_revision"])
             state["split"]=draft["Настройки для согласования"]["Бюджет на неделю, ₽"]
             store.put("current","control",state)
             store.put(state["version"],"reviewed_network",next((c for c in layout["Кампании"] if c["Канал"]=="РСЯ"),None))
+            store.put(state["version"],"approved_ads",draft["Варианты объявлений"])
+            store.put(state["version"],"approved_ext",draft["Расширения для всех вариантов · на проверку"])
             draft["Контроль передачи"] = state
             draft["Журнал ручной работы"] = journal
             if changes:

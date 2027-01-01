@@ -1,5 +1,7 @@
 """Private operator actions. No activation or budget increase."""
 import os
+import json
+import secrets
 from html import escape
 from datetime import date
 from integrations.config import secret
@@ -19,7 +21,7 @@ def register(store, version, campaign, name, groups, prefix, source=None, key=No
     state=store.get("current","control") or {}
     channel="РСЯ" if source else "Поиск"
     cap=state.get("split",{}).get(channel,0)
-    store.put("current","direct_"+str(campaign),dict(version=version, campaign=campaign, name=name, ids=ids,cap=cap))
+    store.put("current","direct_"+str(campaign),dict(version=version, campaign=campaign, name=name, ids=ids,cap=cap,groups=groups))
     campaigns=store.get("current","direct_ids") or []
     store.put("current","direct_ids",list(dict.fromkeys(campaigns+[campaign])))
     event(store,f"Черновик №{campaign} · {total} объявлений")
@@ -48,7 +50,47 @@ def inspect_campaign(api,item):
     return row
 
 
-def execute(store,api,item,operation):
+def snapshot(api,item):
+    cid=item["campaign"]
+    campaign,=request(api,"campaigns","get",dict(SelectionCriteria={"Ids":[cid]},
+        FieldNames=["Id","Name","StartDate","EndDate","State","Status","DailyBudget","TimeTargeting","NegativeKeywords"],
+        UnifiedCampaignFieldNames=["BiddingStrategy","CounterIds","Settings","TrackingParams"]))["Campaigns"]
+    if (campaign["Id"]!=cid or campaign["Name"]!=item["name"] or campaign["State"]!="SUSPENDED"
+            or not campaign["UnifiedCampaign"]["BiddingStrategy"]):
+        raise ValueError("Кампания изменилась")
+    def rows(service,key,fields,**kwargs):
+        result=request(api,service,"get",dict(SelectionCriteria={"CampaignIds":[cid]},FieldNames=fields,**kwargs))[key]
+        if not result or any(r["CampaignId"]!=cid for r in result):
+            raise ValueError("Нет полных данных")
+        return sorted(result,key=lambda r:r["Id"])
+    groups=rows("adgroups","AdGroups",["Id","CampaignId","Name","RegionIds","NegativeKeywords"])
+    terms=rows("keywords","Keywords",["Id","CampaignId","AdGroupId","Keyword","Bid","ContextBid"])
+    ads=rows("ads","Ads",["Id","CampaignId","AdGroupId","Status"],
+        TextAdFieldNames=["Title","Title2","Text","Href","DisplayUrlPath","AdImageHash","SitelinkSetId","AdExtensions"])
+    if [a["Id"] for a in ads]!=sorted(item["ids"]) or any(a["Status"]!="DRAFT" for a in ads):
+        raise ValueError("Изменился состав черновика")
+    expected=item.get("groups",[])
+    if not expected or len(groups)!=len(expected):
+        raise ValueError("Не хватает согласованных групп")
+    pos=0
+    by_id={a["Id"]:a for a in ads}
+    for packet in expected:
+        subset=item["ids"][pos:pos+len(packet["TextAds"])]
+        pos+=len(subset)
+        gid=by_id[subset[0]]["AdGroupId"]
+        group,=[g for g in groups if g["Id"]==gid]
+        if (group["Name"]!=packet["AdGroup"]["Name"] or sorted(group["RegionIds"])!=sorted(packet["AdGroup"]["RegionIds"])
+                or sorted(t["Keyword"] for t in terms if t["AdGroupId"]==gid)!=sorted(packet["Keywords"])):
+            raise ValueError("Изменились условия показа")
+        for idx,ad in zip(subset,packet["TextAds"]):
+            current=by_id[idx]
+            if current["AdGroupId"]!=gid or any((current["TextAd"].get(k) or "")!=(ad.get(k) or "")
+                    for k in ("Title","Title2","Text","Href","DisplayUrlPath","AdImageHash")):
+                raise ValueError("Содержание объявления изменилось")
+    return dict(campaign=campaign,groups=groups,keywords=terms,ads=ads)
+
+
+def execute(store,api,item,operation,token=""):
     campaign=item["campaign"]
     if api.client_login!=store.key[0] or item!=store.get("current","direct_"+str(campaign)):
         raise ValueError("Другой кабинет или проект")
@@ -61,15 +103,21 @@ def execute(store,api,item,operation):
         event(store,f"Остановлена кампания №{campaign}")
         return "Остановка подтверждена Директом."
     state=store.get("current","control") or {}
-    if operation!="moderate" or state.get("status")!="Согласовано" or state.get("version")!=item["version"]:
+    if operation not in ("inspect","moderate") or state.get("status")!="Согласовано" or state.get("version")!=item["version"]:
         raise ValueError("Нужна актуальная версия")
     if row["State"]!="SUSPENDED" or date.fromisoformat(row["StartDate"])<=date.today():
         raise ValueError("Сначала остановите кампанию и проверьте будущую дату начала")
-    ads=request(api,"ads","get",{"SelectionCriteria":{"CampaignIds":[campaign]},
-                "FieldNames":["Id","CampaignId","Status"]})["Ads"]
-    if (not ads or len(ads)!=len(item["ids"]) or {ad["Id"] for ad in ads}!=set(item["ids"])
-            or any(ad["CampaignId"]!=campaign or ad["Status"]!="DRAFT" for ad in ads)):
-        raise ValueError("Изменился состав черновика")
+    current=snapshot(api,item)
+    key="inspection_"+str(campaign)
+    if operation=="inspect":
+        nonce=secrets.token_urlsafe(24)
+        store.put("current",key,[nonce,item["version"],current])
+        return ("<h2>Проверьте фактические условия, ставки и материалы</h2><pre style='white-space:pre-wrap'>"+
+                escape(json.dumps(current,ensure_ascii=False,indent=2))+"</pre>"+form(store,campaign,nonce))
+    approval=store.get("current",key)
+    if not token or approval!=[token,item["version"],current] or store.get("current","control")!=state:
+        raise ValueError("Повторите сверку в Директе")
+    store.claim(key,approval)
     store.reserve("moderation-"+str(campaign))
     event(store,f"Запрос модерации №{campaign}")
     action(api,"ads","moderate",item["ids"])
@@ -101,24 +149,28 @@ def submit(values):
         event(store,note)
         return note
     api=YandexDirectClient(secret("YANDEX_DIRECT_OAUTH_TOKEN"),account,base_url=ENDPOINT)
-    return execute(store,api,item,values["operation"])
+    return execute(store,api,item,values["operation"],values.get("inspection",""))
 
 
-def form(store):
+def form(store,only=None,nonce=""):
     account,project=store.key
     if account=="demo" or account!=os.getenv("CLICKISE_MODERATION_LOGIN"):
         return ""
     html=""
     for cid in store.get("current","direct_ids") or []:
+        if only and cid!=only:
+            continue
         item=store.get("current","direct_"+str(cid))
         rule=store.get("current","guard_"+str(cid))
         status=f'Разрешён до {rule["limit"]} ₽' if rule else "Отключён"
+        submit_button=(f'<input type=hidden name=inspection value="{nonce}"><button name=operation value=moderate>Подтверждаю условия и отправку на модерацию</button>'
+                       if nonce else '<button name=operation value=inspect>Сверить данные перед модерацией</button>')
         html+=f"""<form method=post action="/moderation"><h3>Директ · №{cid}</h3>
         <input type=hidden name=account value="{escape(account)}"><input type=hidden name=project value="{escape(project)}">
         <input type=hidden name=campaign_id value="{cid}"><input type=hidden name=version value="{escape(item['version'])}">
         <label>Для действия в Директе введите точное название «{escape(item['name'])}»<input required name=confirm></label>
         <button name=operation value=stop>Остановить в Директе</button>
-        <button name=operation value=moderate>Передать остановленный черновик на модерацию</button>
+        {submit_button}
         <p>Автостоп в Директе · {status}. Отдельная проверка по расписанию оператора, не непрерывное наблюдение. Расход с понедельника с НДС. Только рублёвый кабинет.</p>
         <label>Лимит кампании, до {item["cap"]} ₽<input name=cap inputmode=numeric></label>
         <button name=operation value=arm>Разрешить приостановку при лимите</button>
@@ -134,7 +186,7 @@ def guard(store,api,item,token,today):
     key=f"guard_{cid}"
     rule=store.get("current",key)
     state=store.get("current","control") or {}
-    if (not rule or rule["version"]!=item["version"] or state.get("version")!=item["version"]
+    if (not rule or rule["version"]!=item["version"]
             or api.client_login!=store.key[0] or rule["campaign"]!=cid):
         return "Автостоп не разрешён для текущей версии."
     start=today-timedelta(days=today.weekday())
@@ -146,7 +198,7 @@ def guard(store,api,item,token,today):
     event(store,f"№{cid} · расход с НДС {cost} ₽ из {rule['limit']} ₽")
     if cost<rule["limit"]:
         return "В пределах лимита."
-    if store.get("current","control")!=state:
+    if store.get("current","direct_"+str(cid))!=item:
         return "Условия изменились."
     store.claim(key,rule)
     event(store,f"№{cid} · запрос автоостановки, повтор запрещён до сверки")

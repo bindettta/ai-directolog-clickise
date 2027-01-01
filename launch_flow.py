@@ -15,6 +15,8 @@ FIELDS = [("brand","Фирменный стиль · цвет, шрифт, пр�
 
 
 def region_error(city, code):
+    if code and not re.fullmatch("[1-9][0-9]{0,9}",code):
+        return "Некорректный ID региона. Нужен положительный числовой код."
     name = re.sub(r"^(?:город +|г\. *|г +)", "", city.strip().casefold())
     expected = CITIES.get(name)
     if expected and code and expected != code:
@@ -60,13 +62,19 @@ def controls(store, version, budget, values, changes):
     if state.get("version") != version:
         state = dict(version=version, mode="review", status="Проверка", limit=budget,
                      **({"spent":state["spent"]} if "spent" in state else {}))
-        for cid in store.get("current","direct_ids") or []:
-            store.put("current",f"guard_{cid}",None)
+
     note = values.get("work_note","")[:250]
     seconds = values.get("work_seconds","0") or "0"
     seconds = int(seconds) if re.fullmatch(r"[0-9]{1,5}",seconds) and int(seconds)<=86400 else 0
     action = values.get("control","")
     log = "Обновление брифа" if changes else "Проверка материалов"
+    raw=values.get("actual_spend","")
+    invalid=False
+    if raw:
+        if re.fullmatch(r"[0-9]{1,10}",raw):
+            state["spent"]=int(raw)
+        else:
+            invalid=True
     if action:
         if values.get("control_version") != version:
             log = "Версия изменилась. Действие отменено, согласуйте новую версию."
@@ -93,9 +101,12 @@ def controls(store, version, budget, values, changes):
             else:
                 state["status"]="Сверить расход"
                 log="Введите расход целым числом"
+    if invalid:
+        state["status"]="Сверить расход"
+        log="Недопустимый расход. Согласование отменено."
     if state.get("spent",0)>=budget:
         state["status"]="Стоп" if state["mode"]=="auto" else "Лимит исчерпан"
-        log+=" · лимит исчерпан, новые расходы запрещены"
+        log="Лимит исчерпан, новые расходы запрещены"
     if changes:
         log+=" · "+" ".join(changes)
     journal=event(store,log+(" · "+note if note else ""),seconds)
