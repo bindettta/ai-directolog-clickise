@@ -69,6 +69,17 @@ class JuryHandler(Handler):
         if self.path in ("/owner/autotarget", "/owner/autotarget/log"):
             import ab_round
             return ab_round.handle(self)
+        if self.path == "/owner/sales":
+            import owner_sales
+            return owner_sales.handle(self)
+        if self.path == "/owner/crm":
+            import owner_crm
+            return owner_crm.handle(self, folder)
+        if self.path == "/owner/morning":
+            if self.command != "GET":
+                return self.send_error(405)
+            import owner_morning
+            return self.reply(owner_morning.preview())
         if self.path == "/owner/center":
             if self.command != "GET":
                 return self.send_error(405)
@@ -110,7 +121,7 @@ class JuryHandler(Handler):
         self.reply(owner_dashboard.render(login, token, rows, days, self.command == "POST"))
 
     def is_owner_page(self):
-        return re.fullmatch(r"/owner/client(?:[?]id=[1-9][0-9]{0,15})?",self.path) or self.path in ("/owner/autotarget", "/owner/autotarget/log", "/owner/creatives", "/owner/center", "/owner/business", "/owner/market", "/owner/week", "/owner/telegram", "/owner/history", "/owner/insights") or re.fullmatch(r"/owner/(?:[?]days=(7|14|30|90))?", self.path)
+        return re.fullmatch(r"/owner/client(?:[?]id=[1-9][0-9]{0,15})?",self.path) or self.path in ("/owner/morning", "/owner/sales", "/owner/crm", "/owner/autotarget", "/owner/autotarget/log", "/owner/creatives", "/owner/center", "/owner/business", "/owner/market", "/owner/week", "/owner/telegram", "/owner/history", "/owner/insights") or re.fullmatch(r"/owner/(?:[?]days=(7|14|30|90))?", self.path)
 
     def do_GET(self):
         if self.is_owner_page():

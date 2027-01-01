@@ -2,6 +2,7 @@
 import csv
 import json
 import math
+from ab_csv import join, read_rows, numbers, ImportIssue
 from datetime import date
 from decimal import Decimal
 from urllib.request import Request, urlopen
@@ -36,26 +37,25 @@ def prepare(p,header):
     start,end=p['start'],p['end']
     if not date.fromisoformat(start)<=date.fromisoformat(end)<date.today():
         raise ValueError
-    rows=csv.reader(p.pop('crm').strip().lstrip('\ufeff').splitlines(),delimiter=';',strict=True)
-    if next(rows,None)!=HEADER.split(';'):
-        raise ValueError
+    raw=p.pop('crm')
+    rows=join(raw,p.pop('outcomes')) if 'outcomes' in p else read_rows(raw,HEADER)
     groups={(i,c):[0]*6 for i,k in zip(ids,'AB') for g in p[k] for c in g}
     users=set()
     samples={i:[] for i in ids}
     for uid,i,c,*fields in rows:
-        if not uid.strip() or uid.strip() in users or (i,c) not in groups or len(fields)!=6 or not all(x.isdecimal() and len(x)<=9 for x in fields):
+        if not uid.strip() or uid.strip() in users or (i,c) not in groups or len(fields)!=6:
             raise ValueError
         users.add(uid.strip())
-        cost,l,q,s,m,r=nums=list(map(int,fields))
+        cost,l,q,s,m,r=nums=numbers(fields)
         if not s<=q<=l<=1 or r>m or (not s and m):
             raise ValueError
-        samples[i].append(m-r-cost)
+        samples[i].append(float(m-r-cost))
         groups[i,c]=[x+y for x,y in zip(groups[i,c],nums)]
     if not all(samples.values()):
         raise ValueError
     costs={i:sum(v[0] for (j,c),v in groups.items() if j==i) for i in ids}
     if p.get('sync') is True and direct(ids,start,end)!=costs:
-        raise ValueError
+        raise ImportIssue('Расходы не совпадают с Директом. Сверьте период, кампании и НДС.')
     p['csv']='\n'.join([header]+[';'.join([k,c,*map(str,v)]) for k,i in zip('AB',ids) for (j,c),v in groups.items() if j==i])
     a,b=samples.values()
     p['confirmed']='Нет вывода'

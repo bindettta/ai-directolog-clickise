@@ -1,0 +1,254 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Эксперименты · Clickise</title>
+<style>body{max-width:860px;margin:auto;padding:20px;background:#eff4f7;color:#152943;font:16px/1.5 system-ui}section,fieldset{background:white;border:1px solid #ccdbe2;border-radius:16px;padding:16px;margin:12px 0;min-width:0}label{display:block;margin:10px 0}button,a{color:#006556}button,select,input{font:inherit;padding:8px;max-width:95%}button{background:#006556;color:white;border:0;border-radius:8px;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}#arms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:12px}</style>
+<a href="/owner/center">← Центр управления</a>
+<h1>Эксперименты на Поиске</h1>
+<section><label>Что проверяем <select id="kind"><option>Автотаргетинг</option><option>Объявление</option><option>Предложение</option><option>Ключевые фразы</option><option>Посадочная страница</option></select></label>
+<label>Ниша <input id="niche" maxlength="80" placeholder="Аренда бань"></label>
+<label>Код проекта <input id="project" maxlength="80" placeholder="Проект 01"></label>
+<details><summary>Предложить гипотезы и бюджет</summary>
+<label>Источник показателей <select id="report" style="max-width:100%"><option value="">Ввести вручную</option></select></label>
+<p id="sourceInfo"></p><a href="/owner/sales">Открыть отчёты о продажах</a>
+<p>Укажите итоги одного периода на Поиске. Считайте уникальные заявки после клика, без дублей. Цель — стоимость одной заявки. Лимит — на весь следующий тест.</p>
+<div id="metrics"></div>
+<label><input type="checkbox" id="verified"> Аналитика и звонки проверены</label>
+<label><input type="checkbox" id="mature"> Сроки оплат и возвратов прошли</label>
+<button id="suggest">Составить план</button><pre id="proposal"></pre><button hidden id="useIdea">Перенести первый тест в черновик</button></details>
+<label><input type="checkbox" id="single"> Меняется только выбранный фактор. Для сводки нужны ниша и проект.</label>
+<div id="variants" hidden><p id="example"></p>
+<label>A · контроль <input id="labelA" maxlength="240"></label>
+<label>B · проверяемый вариант <input id="labelB" maxlength="240"></label>
+<p>Используйте одинаковые описания при повторении теста. В CSV в графе «Категория» укажите A или B. Не вводите персональные данные.</p></div></section>
+<section id="auto">ЕПК · Черновик без запуска. Пример для магазина диванов.
+<div id="guide"></div>Фильтр брендов задайте одинаково в обеих кампаниях. Сверьте примеры запросов в Директе, минус-фразы, географию, ставки, объявления и цели.</section>
+<label>Название теста <input id="title" maxlength="80" placeholder="Диваны · Краснодар"></label>
+<div id="arms"></div>
+<section><strong>План эксперимента</strong><pre id="plan"></pre><button id="save">Скачать JSON</button>
+<p>Создайте A/B-эксперимент в Директе с непересекающимися аудиториями 50/50. Меняйте только один фактор. До старта зафиксируйте срок, лимит и основную метрику. Проверьте долю качественных заявок, маржу после расходов и отчёт по категориям запросов.</p></section>
+<section><h2>Журнал A/B</h2><p>Загрузите сводку из Директа и CRM в CSV UTF-8. Одна строка на категорию в каждом варианте, включая нулевые. Суммы в рублях с точностью до копеек. Маржа до рекламы и возвратов, возвраты в потерянной марже. Одна продажа на заявку.</p>
+<button id="template">Скачать шаблон по плану</button>
+<label>Номер эксперимента <input id="ref" maxlength="80"></label>
+<details><summary>Автооценка по участникам и сверка с Директом</summary>
+<label><input id="crm" type="checkbox"> Вместо сводки загрузить CSV по участникам</label>
+<p>Одна строка на каждого случайно распределённого участника, включая нулевые результаты. Используйте анонимный уникальный код, суммы в рублях с точностью до копеек с НДС и флаги 0/1. Для отдельных кампаний только этого теста. Проверяйте один раз в заранее заданный срок. При повторных проверках и зависимых наблюдениях оценка ненадёжна.</p>
+<pre>Участник;Кампания;Категория;Расход;Заявка;Качественная;Продажа;Маржа;Возврат
+u001;123;Целевые;50;1;1;1;500;0</pre>
+<label>ID кампании A <input id="ca"></label><label>ID кампании B <input id="cb"></label>
+<label>С <input type="date" id="start"></label><label>По <input type="date" id="end"></label>
+<label><input type="checkbox" id="sync"> Сверить расходы через API Директа для настроенного логина</label>
+<p>Значимость рассчитывается автоматически вместо ручного выбора. При несовпадении сумм расчёт блокируется.</p></details>
+<details><summary>Два отдельных файла · аудитория и CRM</summary>
+<p>Включите режим по участникам выше. В основное поле ниже загрузите распределение аудитории с расходами. В поле CRM загрузите результаты по тем же кодам, включая нули. Оба файла в UTF-8. Телефоны и имена не нужны.</p>
+<pre>Аудитория
+Участник;Кампания;Категория;Расход
+u001;123;Целевые;50,75
+u002;456;Узкие;12,10
+
+CRM
+Участник;Заявка;Качественная;Продажа;Маржа;Возврат
+u001;1;1;1;500;0
+u002;0;0;0;0;0</pre>
+<label>Результаты CRM <input id="outcomes" type="file" accept=".csv"></label></details>
+<details><summary>Отметить уже запущенный тест</summary>
+<p>Заполните проект, название и номер эксперимента. Для итогов используйте эти же значения. Сроки попадут в <a href="/owner/center">центр управления</a>. Реклама здесь не запускается и не останавливается.</p>
+<label>Дата старта <input type="date" id="started"></label>
+<label>Дней показа <input type="number" min="1" max="365" id="duration" value="14"></label>
+<label>Дней ожидания оплат после показов <input type="number" min="0" max="365" id="delay"></label>
+<label><input type="checkbox" id="launched"> Тест уже запущен в Директе</label>
+<button id="track">Добавить в контроль</button><p id="tracked"></p></details>
+Основной файл <input id="file" type="file" accept=".csv">
+<label><input id="ready" type="checkbox"> Проверены равные доли аудитории, срок и закрытие оплат</label>
+<label>Значимое преимущество по прибыли по данным аналитики <select id="result"><option>Нет вывода</option><option>A</option><option>B</option></select></label>
+<label>Итоги и основание решения <input id="note" maxlength="300"></label>
+<button id="calc">Рассчитать</button><pre id="score"></pre><button id="next">Записать и подготовить следующий тест</button>
+<h3>Опыт по нише и фактору</h3><p>Все сохранённые раунды с отметкой об одном изменении. Ориентир для нового теста — 5 определённых исходов в 2 проектах и 70% побед среди всех раундов пары. Это не гарантия результата.</p><pre id="patterns"></pre><h3>Последние 100 раундов на сервере</h3><pre id="history"></pre></section>
+<script>
+const el=id=>document.getElementById(id)
+const types={
+'Целевые':'прямое совпадение с предложением · купить диван',
+'Узкие':'уточняют предложение · купить синий угловой диван, если он есть в наличии',
+'Широкие':'более общая потребность · мебель для гостиной',
+'Альтернативные':'замена для той же задачи · купить кресло-кровать',
+'Сопутствующие':'дополнение к товару · купить чехол для дивана'}
+const names=Object.keys(types)
+for(const name of names)el('guide').insertAdjacentHTML('beforeend','<p><b>'+name+'</b> — '+types[name]+'</p>')
+for(const arm of ['A','B']){
+ el('arms').insertAdjacentHTML('beforeend','<fieldset id="'+arm+'"><legend>Кампания '+arm+' · 50%</legend>'+
+ names.map((n,i)=>'<label><input type="checkbox" '+(i<2?'checked':'')+'>'+n+'</label>').join('')+
+ '<select><option>В одной группе</option><option>Отдельные группы</option></select></fieldset>')
+}
+el('B').querySelector('select').selectedIndex=1
+function read(id){
+ const selected=names.filter((n,i)=>el(id).querySelectorAll('input')[i].checked)
+ return el(id).querySelector('select').selectedIndex?selected.map(n=>[n]):selected.length?[selected]:[]
+}
+let schedule=null
+function context(){
+ return Object.fromEntries(['kind','niche','project','labelA','labelB'].map(k=>[k,el(k).value.trim()]).concat([['single',el('single').checked]]))
+}
+function build(){
+ const ctx=context()
+ if(ctx.kind!=='Автотаргетинг'){
+  if(!ctx.labelA||!ctx.labelB||ctx.labelA===ctx.labelB)throw Error('Опишите два разных варианта.')
+  return {...ctx,name:el('title').value.trim(),channel:'ЕПК · Поиск',split:[50,50],factor:ctx.kind,A:[['A']],B:[['B']]}
+ }
+ const A=read('A'),B=read('B')
+ if(!A.length||!B.length)throw Error('Выберите хотя бы одну категорию в каждой кампании.')
+ if(JSON.stringify(A)===JSON.stringify(B))throw Error('Варианты совпадают. Измените B.')
+ const same=JSON.stringify(A.flat())===JSON.stringify(B.flat())
+ if(!same&&(A.length>1&&B.flat().length>1&&B.length===1||B.length>1&&A.flat().length>1&&A.length===1))throw Error('Сравните либо состав, либо способ группировки.')
+ return {...ctx,name:el('title').value.trim(),channel:'ЕПК · Поиск',split:[50,50],factor:same?'Группировка':'Состав категорий',A,B}
+}
+function show(){
+ try{const p=build()
+ if(p.kind!=='Автотаргетинг'){el('plan').textContent=p.kind+' · 50/50\nA · '+p.labelA+'\nB · '+p.labelB;return}
+ el('plan').textContent=p.factor+'\n'+['A','B'].map(k=>p[k].map((g,i)=>k+(i+1)+' · '+g.join(' + ')).join('\n')).join('\n')
+ }catch(e){el('plan').textContent=e.message}
+}
+let experience=[]
+function insights(){
+ const ctx=context()
+ const relevant=experience.filter(r=>r.kind===ctx.kind&&r.niche===ctx.niche.toLowerCase().replace(/\s+/g,' '))
+ el('patterns').textContent=relevant.map(r=>[r.first+' · побед '+r.wins1,r.second+' · побед '+r.wins2,'Без вывода '+r.unknown+' · проектов с решением '+r.projects,r.advice].join('\n')).join('\n\n')||'Укажите нишу с завершёнными тестами этого типа.'
+}
+function refresh(){request({action:'patterns'}).then(rows=>{experience=rows;insights()}).catch(()=>el('patterns').textContent='Сводка недоступна')}
+el('kind').onchange=()=>{
+ schedule=null
+ const auto=el('kind').selectedIndex===0
+ el('auto').hidden=!auto;el('arms').style.display=auto?'grid':'none';el('variants').hidden=auto
+ el('example').textContent=['','Пример · два заголовка при одинаковом предложении','Пример · скидка или дополнительный час','Пример · два набора фраз с одинаковым объявлением','Пример · две версии страницы бронирования'][el('kind').selectedIndex]
+ for(const k of ['labelA','labelB','file','outcomes','ref','note'])el(k).value=''
+ el('ready').checked=el('single').checked=false;el('result').selectedIndex=0;show();insights()
+}
+for(const k of ['labelA','labelB','niche','project'])el(k).oninput=()=>{show();insights()}
+el('arms').onchange=show
+show()
+el('save').onclick=()=>{
+ try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({...build(),schedule},null,2)],{type:'application/json'}));a.download='clickise-ab.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}catch(e){alert(e.message)}
+}
+
+el('template').onclick=()=>{
+ try{
+ const p=build(),lines=['Вариант;Категория;Расход;Заявки;Качественные;Продажи;Маржа;Возвраты']
+ for(const k of ['A','B'])for(const c of p[k].flat())lines.push(k+';'+c+';;;;;;')
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv'}));a.download='ab.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+ }catch(e){alert(e.message)}
+}
+async function request(body){
+ const r=await fetch('/owner/autotarget/log',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+ if(r.status===422)throw Error(await r.text())
+ if(!r.ok)throw Error(r.status===409?'Этот номер уже записан для данного теста.':'Проверьте поля и CSV по шаблону. Код '+r.status)
+ return r.json()
+}
+function render(rows){
+ el('history').textContent=rows.map(r=>[r.date,r.niche||'',r.kind||'Автотаргетинг',r.name,r.round,r.labelA?r.labelA+' против '+r.labelB:r.A.join(' / ')+' против '+r.B.join(' / '),r.result,r.note,r.summary].join(' · ')).join('\n\n')
+}
+async function run(save){
+ try{
+ const p=build(),f=el('file').files[0],note=el('note').value.trim(),round=el('ref').value.trim()
+ const extra=el('outcomes').files[0]
+ if(extra&&!el('crm').checked)throw Error('Для двух файлов включите режим по участникам.')
+ if(!f||f.size+(extra?.size||0)>1500000)throw Error('Выберите CSV до 1,5 МБ.')
+ if(save&&(!note||!p.name||!round))throw Error('Укажите название, номер и основание решения.')
+ const data=await request({...p,save,note,round,confirmed:el('result').value,ready:el('ready').checked,...(el('crm').checked?{crm:await f.text(),...(extra?{outcomes:await extra.text()}:{}),ids:[el('ca').value,el('cb').value],start:el('start').value,end:el('end').value,sync:el('sync').checked}:{csv:await f.text()})})
+ if(!save){el('score').textContent=data.summary+'\nРешение · '+data.result;return}
+ schedule=null;render(data);refresh()
+ if(p.kind!=='Автотаргетинг'){
+  el('labelA').value=data[0].result==='B'?p.labelB:p.labelA;el('labelB').value=''
+  for(const k of ['note','outcomes','file','ref'])el(k).value=''
+  el('result').selectedIndex=0;el('ready').checked=el('single').checked=false;show()
+  el('score').textContent='Раунд сохранён · '+data[0].result+'. Укажите новый вариант B.';return
+ }
+ const control=p[data[0].result]||p.A
+ const index=data.filter(r=>r.name===p.name&&(r.kind||'Автотаргетинг')===p.kind&&(r.project||'')===p.project&&(r.niche||'')===p.niche).length%names.length
+ let challenger=control.flat().length===1?[...control.flat(),names[(names.indexOf(control.flat()[0])+1+index%4)%5]]:control.flat().filter((n,i)=>i!==index%control.flat().length)
+ const tested=data.filter(r=>r.name===p.name&&(r.kind||'Автотаргетинг')===p.kind&&(r.project||'')===p.project&&(r.niche||'')===p.niche).flatMap(r=>[r.A,r.B]).map(g=>g.flat().sort().join())
+ const base=control.flat()
+ const options=names.map(n=>base.includes(n)?base.filter(c=>c!==n):[...base,n])
+ const fresh=options.find(g=>g.length&&!tested.includes([...g].sort().join()))
+ if(fresh)challenger=fresh
+ for(const id of ['A','B']){
+ el(id).querySelectorAll('input').forEach((box,i)=>box.checked=(id==='A'?control.flat():challenger).includes(names[i]))
+ el(id).querySelector('select').selectedIndex=Number(control.length>1)
+ }
+ el('note').value='';el('result').selectedIndex=0;show()
+ el('outcomes').value='';el('file').value='';el('ref').value='';el('ready').checked=el('single').checked=false;el('score').textContent='Раунд сохранён. '+(fresh?'Новая гипотеза · изменить одну категорию.':'Проверьте повтор гипотезы перед тестом.')
+ }catch(e){alert(e.message)}
+}
+const metrics={cost:'Расход, ₽',clicks:'Клики',leads:'Заявки',handled:'Обработано',good:'Целевые',paid:'Клиенты с оплатой',cpl:'Целевая цена заявки, ₽',limit:'Лимит теста, ₽',lag:'Дней ожидания оплат и возвратов после теста'}
+for(const [k,v] of Object.entries(metrics))el('metrics').insertAdjacentHTML('beforeend','<label>'+v+' <input type="number" min="0" id="m_'+k+'"></label>')
+let revision=0
+function invalidate(){schedule=null;revision++;el('proposal').textContent='';el('useIdea').hidden=true}
+for(const k of ['project','niche','metrics','verified','mature'])el(k).addEventListener('input',invalidate)
+for(const k of ['arms','labelA','labelB'])el(k).addEventListener('input',()=>{schedule=null})
+let reports=[]
+request({action:'reports'}).then(items=>{
+ reports=items
+ for(const r of items)el('report').add(new Option(r.project+' · '+r.campaign+' · '+r.start+' — '+r.end+' · №'+r.id,r.id))
+ el('sourceInfo').textContent=items.length?'До 100 последних отчётов Поиска. Для каждого периода показана последняя версия.':'Для автозаполнения сохраните отчёт с каналом «Поиск».'
+}).catch(()=>el('sourceInfo').textContent='Отчёты недоступны. Можно ввести данные вручную.')
+el('report').onchange=()=>{
+ invalidate()
+ el('kind').selectedIndex=0;el('kind').onchange()
+ for(const k of ['title','ca','cb','start','end'])el(k).value=''
+ for(const k of ['crm','sync'])el(k).checked=false
+ for(const arm of ['A','B']){
+  el(arm).querySelectorAll('input').forEach((box,i)=>box.checked=i<2)
+  el(arm).querySelector('select').selectedIndex=Number(arm==='B')
+ }
+ el('score').textContent='';show()
+ const r=reports.find(x=>x.id===Number(el('report').value))
+ for(const k of Object.keys(metrics)){
+  const input=el('m_'+k)
+  input.value=r?.metrics[k]??''
+  input.readOnly=r?.metrics[k]!==undefined
+ }
+ for(const k of ['project','niche']){
+  el(k).value=r?.[k]||''
+  el(k).readOnly=!!r?.[k]
+ }
+ el('verified').checked=false;el('mature').checked=!!r?.mature;el('mature').disabled=!!r
+ el('sourceInfo').textContent=r?'Остаток '+r.net+' ₽. '+(r.mature?'Период закрыт.':'Оплаты ещё не закрыты. Уточните отчёт перед тестом.')+' Заполните пустые поля.':'Ручной ввод'
+ insights()
+}
+el('suggest').onclick=async()=>{
+ invalidate()
+ const id=revision
+ try{
+ const inputs=Object.fromEntries(Object.keys(metrics).map(k=>[k,el('m_'+k).valueAsNumber]))
+ const p=await request({...inputs,...(el('report').value?{report:Number(el('report').value)}:{}),project:el('project').value,niche:el('niche').value,action:'hypotheses',verified:el('verified').checked,mature:el('mature').checked})
+ if(id!==revision)return
+ const budget=p.budget?'Первый тест · до '+p.budget+' ₽, по '+p.budget/2+' ₽ на вариант. '+p.days+' дней + '+p.lag+' дней до оценки.':'Расход не рекомендован.'
+ el('proposal').textContent=[p.why,...p.blocks,budget,'Если заявок нет по всей кампании',...p.checks,...p.ideas.map((i,n)=>(n+1)+'. '+i.kind+' · '+i.a+' → '+i.b+'\n'+i.reason),'Сравните остаток после рекламы и возвратов при равных аудиториях. 10–20 заявок — ориентир по расходу, не гарантия значимости. Остальные идеи — очередь без бюджета.'].join('\n\n')
+ if(!p.budget)return
+ el('useIdea').hidden=false
+ el('useIdea').onclick=()=>{
+ const i=p.ideas[0]
+ el('kind').value=i.kind;el('kind').onchange()
+ if(i.kind==='Автотаргетинг'){
+ for(const arm of ['A','B']){
+ el(arm).querySelectorAll('input').forEach((box,j)=>box.checked=j===0||(j===1&&arm==='A'))
+ el(arm).querySelector('select').selectedIndex=0
+ }
+ }else{el('labelA').value=i.a;el('labelB').value=i.b}
+ el('title').value=(el('project').value+' · '+i.kind).slice(0,80)
+ el('duration').value=p.days;el('delay').value=p.lag
+ schedule={source:p.source,budget:p.budget,perArm:p.budget/2,days:p.days,lag:p.lag,checks:p.checks,reason:i.reason}
+ el('score').textContent='';show();el('plan').scrollIntoView()
+ }
+ }catch(e){if(id===revision)el('proposal').textContent=e.message}
+}
+el('track').onclick=async()=>{
+ try{
+ await request({action:'track',project:el('project').value,name:el('title').value,round:el('ref').value,started:el('started').value,days:el('duration').valueAsNumber,lag:el('delay').valueAsNumber,startedConfirmed:el('launched').checked})
+ el('tracked').textContent='Тест добавлен в центр управления.';el('launched').checked=false
+ }catch(e){el('tracked').textContent=e.message}
+}
+el('calc').onclick=()=>run(false)
+el('next').onclick=()=>run(true)
+document.onchange=()=>el('score').textContent=''
+refresh()
+request().then(render).catch(e=>el('history').textContent=e.message)
+const old=localStorage.getItem('clickise.ab.v1')
+if(old){const box=document.createElement('pre');box.textContent='Архив этого браузера\n'+old;document.body.append(box)}
+</script></html>

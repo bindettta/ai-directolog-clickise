@@ -48,3 +48,24 @@ class Rounds(TestCase):
             with self.assertRaises(ValueError):
                 review(p.copy(),None)
         self.assertEqual(review(dict(p,sync=False,crm='\n'.join([fields,rows[0],rows[-1]])),None)['result'],'Нет вывода')
+
+    def split_data(self):
+        from ab_csv import AUDIENCE,OUTCOMES
+        return dict(self.p,ids=['1','2'],start='2025-01-01',end='2025-01-30',sync=False,
+                    crm=AUDIENCE+'\nunique_a;1;Целевые;10,10\nunique_b;2;Узкие;20.01',
+                    outcomes=OUTCOMES+'\nunique_b;0;0;0;0;0\nunique_a;1;1;1;100,50;5.25')
+
+    def test_split(self):
+        with tempfile.TemporaryDirectory() as d:
+            row=review(self.split_data(),Path(d))[0]
+            self.assertEqual(row['profit'],{'A':85.15,'B':-20.01})
+            self.assertNotIn('unique_a',str(row))
+            self.assertEqual(row['result'],'Нет вывода')
+
+    def test_unmatched(self):
+        from ab_csv import ImportIssue
+        p=self.split_data()
+        for bad in (p['outcomes'].splitlines()[0],p['outcomes']+'\nunique_a;0;0;0;0;0',
+                    p['outcomes']+'\nunknown;0;0;0;0;0',p['outcomes'].replace('5.25','5.255')):
+            with self.assertRaises(ImportIssue):
+                review(dict(p,outcomes=bad),None)
