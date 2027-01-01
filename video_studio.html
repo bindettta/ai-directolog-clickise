@@ -75,7 +75,7 @@ function preview(){
 function fromBrief(){
  const field=k=>form.elements.namedItem(k)?.value.trim()||'';
  id('headline').value=field('niche').slice(0,56);
- id('offer').value=[field('price')?field('price')+' ₽':'',field('benefit')||field('goal')].filter(Boolean).join(' · ').slice(0,81);
+ id('offer').value=[field('price_mode')==='all'&&field('price_type')==='fixed'&&field('price')?field('price')+' ₽':'',field('benefit')||field('goal')].filter(Boolean).join(' · ').slice(0,81);
  const color=field('brand').match(/#[a-f0-9]{6}/i);
  if(color)id('tint').value=color[0];preview()
 }

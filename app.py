@@ -5,6 +5,7 @@ import re
 import direct_review
 import moderation
 import launch_flow
+import price_policy
 from pathlib import Path
 VIDEO_STUDIO = Path(__file__).with_name("video_studio.html").read_text()
 import performance
@@ -109,6 +110,8 @@ def creative_form(packet, draft):
             prompt += f'{label} — {task[label][:120]}. '
     if task.get("Цена"):
         prompt += f'Подтверждённая цена — {task["Цена"]}. Не печатай её на фото. '
+    if draft.get("Показ цены"):
+        ad=next((v for v in variants if not v.get("Автовставка цены")),None)
     if ad:
         prompt += f'Смысл объявления — {ad["Заголовок"][:100]}. {ad["Текст"][:180]}. '
     prompt += ('Реалистичная фотография. Главный объект в центре, свободные края для кадрирования. '
@@ -126,7 +129,7 @@ def preview(draft):
     checks = draft["Перед запуском"]
     budget = " · ".join(f"{esc(channel)} {amount:,} ₽".replace(",", " ")
                         for channel, amount in settings["Бюджет на неделю, ₽"].items())
-    structure = ""
+    structure = price_policy.summary(draft)
     for card in draft["Структура кампаний"]["Кампании"]:
         structure += f'<h4>{esc(card["Канал"])} · {card["На неделю"]} ₽ в неделю</h4>'
         if "Пробная сборка" in card:
@@ -224,7 +227,7 @@ def render(brief: Brief, result: str = "", extra=None, controls="", *, jury=Fals
     project = extra.get("project", "Основной")
     choices = "".join(f'<option {"selected" if x == account else ""}>{esc(x)}</option>'
                       for x in projects.profiles())
-    options = "".join(f'<label>{label}<textarea name="{key}">{esc(extra.get(key, ""))}</textarea></label>'
+    options = "".join(f'<label>{label}<textarea name="{key}">{esc(extra.get(key, ""))}</textarea></label>' + (price_policy.form(extra) if key=="price" else "")
                       for key, label in [*launch_flow.FIELDS, ("phrases", "Фразы по одной на строку"), ("exclusions", "Минус-фразы по одной на строку"), ("benefit", "Подтверждённое преимущество"),
                          ("price", "Подтверждённая цена услуги, ₽ · целое число для всех групп. Оставьте пустым при разных тарифах"),
                          ("links", "Быстрые ссылки, до 8 строк. Заголовок | Описание | URL"),
@@ -474,9 +477,13 @@ class Handler(BaseHTTPRequestHandler):
             source = {key: values.get(key, "") for key in (*FIELDS, "phrases", "benefit", "exclusions")}
             source.update({k:values.get(k,"") for k,_ in launch_flow.FIELDS})
             source["price"] = price
-            if price:
+            source.update(price_policy.settings(values))
+            legacy=source["price_mode"]=="all" and source["price_type"]=="fixed"
+            if price and legacy:
                 apply_price(draft, price)
-            launch_flow.enrich(draft,source)
+            launch_flow.enrich(draft,source if legacy else dict(source,price=""))
+            if price and not legacy:
+                price_policy.apply(draft,source)
             local = {k: values.get(k, "") for k in ("approved_limits", "candidate_limits", "segment_history", "rsya_terms", "rsya_sites", "rsya_interests", "links", "callouts", "share", "hours", "counter", "objective", "cpa", "confirmed")}
             changes = []
             if previous:
@@ -558,7 +565,7 @@ class Handler(BaseHTTPRequestHandler):
             draft = {"Полнота объявления": coverage(draft, local), **draft}
             preflight.prepare(draft, source, dict(local, region=region), site,
                               report if report.get("Версия") == version else {})
-            if price:
+            if price and legacy:
                 for task in draft["ТЗ на креативы"]:
                     task["Цена"] = price + " ₽"
             for task in draft["ТЗ на креативы"]:
