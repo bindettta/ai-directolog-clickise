@@ -22,16 +22,16 @@ class Journal(TestCase):
         self.act('approve_rec',note='CTR объявлений')
         self.assertFalse(self.due(20))
         self.act('start_rec',2,started='2027-01-03')
-        self.assertFalse(self.due(4))
-        self.assertIn('3 дн.',str(self.due(5)))
+        self.assertFalse(self.due(5))
+        self.assertIn('3 дн.',str(self.due(6)))
         self.assertNotIn('<script>',f.panel(self.db,1,self.day))
         for day in (3,7,14):
             data=dict(day=day,verdict='no',note='private')
             with self.assertRaises(ValueError):
-                self.act('check_rec',day+1,**data)
-            self.act('check_rec',day+2,**data)
-            with self.assertRaises(ValueError):
                 self.act('check_rec',day+2,**data)
+            self.act('check_rec',day+3,**data)
+            with self.assertRaises(ValueError):
+                self.act('check_rec',day+3,**data)
         self.assertFalse(self.due(20))
         info=str(memory_advice.evidence(self.db,1))
         self.assertIn('не подтвердилась',info)

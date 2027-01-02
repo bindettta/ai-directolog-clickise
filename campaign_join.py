@@ -1,7 +1,13 @@
 """Owner-only comparison by numeric campaign ID and identical date ranges."""
+from decimal import Decimal, ROUND_HALF_UP
 import re
 import performance
 import owner_metrika as met
+
+
+def goal_price(cost, hits):
+    return (Decimal(str(cost)) / Decimal(str(hits))).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def combine(stats, result):
@@ -25,7 +31,7 @@ def combine(stats, result):
         elif hits == 0 and cost > 0 and not result.get("sampled"):
             hint = "Есть расход без достижений. Проверьте цель и трафик"
         rows.append([key, float(cost), clicks, visits, hits,
-                     round(float(cost)/hits, 2) if hits else None, hint])
+                     float(goal_price(cost, hits)) if hits else None, hint])
     return dict(rows=rows, matched=len(traffic), sampled=result.get("sampled", False))
 
 

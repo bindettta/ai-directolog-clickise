@@ -23,6 +23,9 @@ def read(req):
         raw = response.read(4000001)
         if response.status != 200 or len(raw) > 4000000:
             raise ValueError
+        length = response.headers.get("Content-Length")
+        if length is not None and len(raw) != int(length):
+            raise ValueError("Неполный ответ сервера")
         return raw.decode("utf-8-sig")
 
 
@@ -45,6 +48,9 @@ def campaign_stats(login, start, end, token):
         raise ValueError
     stats = {}
     for row in rows:
+        if (None in row or any(not re.fullmatch(r"[0-9]+", row[k] or "") for k in fields[:3])
+                or not re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", row["Cost"] or "")):
+            raise ValueError("Некорректная строка отчёта Директа")
         campaign, views, clicks = [int(row[k]) for k in fields[:3]]
         cost = Decimal(row["Cost"])
         if not cost.is_finite() or min(cost, views, clicks, campaign) < 0:

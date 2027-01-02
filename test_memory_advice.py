@@ -54,3 +54,41 @@ class Advice(TestCase):
             a.advice(self.db,1,data,once=True)
         self.assertIn('не подтверждён',a.advice(self.db,1,data,once=True))
         model.assert_called_once()
+
+    @patch('audit_model.complete')
+    def test_follow_history_by_period_and_client(self,model):
+        for day,result in [(14,'wait'),(3,'yes'),(7,'no')]:
+            m.add(self.db,1,f'follow:1:{day}:{result}','private','resource')
+        m.add(self.db,2,'follow:1:14:yes','чужая','resource')
+        items=a.evidence(self.db,1)
+        self.assertEqual(len(items),2)
+        text=items[0][1]
+        self.assertLess(text.index('3 дн.'),text.index('7 дн.'))
+        self.assertLess(text.index('7 дн.'),text.index('14 дн.'))
+        self.assertIn('Оценки расходятся',text)
+        self.assertIn('вывод пока открыт',text)
+        model.return_value=json.dumps([dict(source=1,why='test',check='test')])
+        a.advice(self.db,1,dict(self.data,snapshot=a.fingerprint(1,items)))
+        self.assertEqual(model.call_args.args[1],{'источники':{'1':text}})
+        self.assertNotIn('private',text)
+        self.assertNotIn('14 дн. · гипотеза подтверждена',text)
+
+    def test_separate_decisions(self):
+        m.add(self.db,1,'follow:1:3:yes','private','resource')
+        m.add(self.db,1,'follow:2:7:no','private','resource')
+        items=a.evidence(self.db,1)
+        self.assertEqual(len(items),3)
+        self.assertNotIn('расходятся',str(items))
+
+    @patch('audit_model.complete')
+    def test_limit_survives_cutoff_and_ranks_first(self,model):
+        m.add(self.db,1,'check:2','Превышен лимит расходов')
+        for i in range(20):
+            m.add(self.db,1,f'task:{i}','private')
+        items=a.evidence(self.db,1)
+        self.assertIn('расход превысил лимит',items[0][1])
+        self.assertIn('цена заявки выросла',items[1][1])
+        model.return_value=json.dumps([dict(source=i,why='test',check=f'item{i}') for i in (3,2,1)])
+        html=a.advice(self.db,1,dict(self.data,snapshot=a.fingerprint(1,items),ref2='yes',ref3='yes'))
+        self.assertLess(html.index('item1'),html.index('item2'))
+        self.assertLess(html.index('item2'),html.index('item3'))

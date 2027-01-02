@@ -120,3 +120,22 @@ class CostDiagnosis(TestCase):
         self.assertIn("CPA не определён", self.report("15000|200|0"))
         self.assertIn("Мало заявок для", self.report("15000|200|1"))
         self.assertNotIn("Рост CPA", self.report("8000|200|20"))
+
+
+class IncompleteReports(TestCase):
+    @patch("performance.build_opener")
+    def test_short_response_with_valid_header(self, opener):
+        response = opener.return_value.open.return_value.__enter__.return_value
+        response.status = 200
+        response.headers = {"Content-Length": "90"}
+        response.read.return_value = b"CampaignId\tImpressions\tClicks\tCost\n"
+        with self.assertRaisesRegex(ValueError, "Неполный"):
+            performance.campaign_stats("trial", "2027-01-01", "2027-01-02", "mock")
+
+    @patch("performance.read")
+    def test_bad_row_invalidates_whole_report(self, read):
+        for suffix in ("0\t500", "0_0", "", "1e-1000", "NaN"):
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                read.return_value = ("CampaignId\tImpressions\tClicks\tCost\n"
+                                     "8\t10\t1\t150.50\n7\t10\t1\t" + suffix)
+                performance.campaign_stats("trial", "2027-01-01", "2027-01-02", "mock")

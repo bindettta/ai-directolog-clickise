@@ -54,9 +54,39 @@ class Priority(TestCase):
         with patch('campaign_join.read',return_value=results) as read:
             self.assertIn('откат',check())
             self.assertEqual(read.call_args.args[2],[(date(2027,1,2),date(2027,1,4)),(date(2027,1,6),date(2027,1,8))])
+            self.assertIn('+100.00%',check())
+            for before, after, expected in [
+                ((0.1,1),(0.3,3),'не изменилась'),
+                ((100,2),(75,3),'-50.00%'),
+                ((0,2),(75,3),'Процент изменения не рассчитан'),
+                ((100,2),(75,0),'Сравнение цены невозможно'),
+                ((100,2),(2.675,1),'цена цели 2.68'),
+            ]:
+                with self.subTest(before=before,after=after):
+                    for report,(cost,hits) in zip(results,(before,after)):
+                        report['rows']=[[123,cost,10,8,hits]]
+                    self.assertIn(expected,check())
             results[1]['sampled']=True
             with self.assertRaises(ValueError):
                 check()
+
+    def test_one_goal_sensitivity(self):
+        import outcome_check
+        from unittest.mock import Mock
+        db=Mock()
+        db.execute.return_value.fetchone.return_value=('test','123','2027-01-05')
+        (self.root/'aidirectolog-login').write_text('test')
+        (self.root/'morning-counters.json').write_text('{"test":{"counter":1,"goal":2}}')
+        def check(today):
+            return outcome_check.compare(db,1,dict(day=3,rec=1),today,self.root,self.root)
+        with patch('campaign_join.read') as read:
+            self.assertIn('Дождитесь',check(date(2027,1,8)))
+            read.assert_not_called()
+            for before,after in [(2,1),(1,2)]:
+                read.return_value=[dict(sampled=False,rows=[[123,100,10,8,n]]) for n in (before,after)]
+                result=check(date(2027,1,9))
+                self.assertIn('Ещё одно достижение',result)
+                self.assertNotIn('откат',result)
 
     def test_image_service(self):
         import owner_creatives

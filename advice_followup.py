@@ -15,7 +15,7 @@ def remember(db,cid,source,body,today):
                (cid,source,body,str(today)))
 
 def due(start,day):
-    return date.fromisoformat(start)+timedelta(days=day)
+    return date.fromisoformat(start)+timedelta(days=day+1)
 
 def update(db,cid,d,today):
     key=int(d['rec'])
@@ -56,7 +56,7 @@ def reminders(read,today):
     return out
 
 def panel(db,cid,today):
-    out=['<main id="follow"><h2>Проверка рекомендаций</h2>Записи не меняют рекламу. Сроки считаются с даты внедрения.']
+    out=['<main id="follow"><h2>Проверка рекомендаций</h2>Записи не меняют рекламу. День внедрения исключён. Проверка доступна после окончания последнего дня периода.']
     for key,body,created,decision,approved,start in db.execute('SELECT id,body,created,decision,approved,started FROM recommendations WHERE client=? ORDER BY id DESC',(cid,)):
         out.append(f'<article id="rec{key}"><h3>№{key} · {created}</h3><div style="white-space:pre-wrap">{escape(body)}</div>')
         form=f'<form method=post><input type=hidden name=rec value="{key}">'
