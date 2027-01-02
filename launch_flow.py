@@ -120,7 +120,7 @@ def panel(state,journal):
 <p>Правило проверяет введённый расход при пересчёте. Блокирует дальнейшую передачу из проекта. Уже работающие кампании в Директе этим экраном не останавливаются.</p>
 <input form="campaign" type=hidden name=control_version value="{state['version']}">
 <label>Расход за неделю, ₽<input form="campaign" type=number min=0 name=actual_spend></label>
-{''.join(f'<button form="campaign" formaction="/#control" name=control value="{k}">{v}</button> ' for k,v in [('check','Проверить расход'),('auto','Включить автостоп'),('review','Отключить автоматику'),('approve','Согласовать'),('reject','На доработку'),('stop','Остановить передачу')])}
+{''.join(f'<button form="campaign" formaction="/#control" name=control value="{k}">{v}</button> ' for k,v in [('check','Проверить расход'),('auto','Автоблокировка передачи'),('review','Ручная проверка передачи'),('approve','Согласовать'),('reject','На доработку'),('stop','Остановить передачу')])}
 <p>Прошло с первого брифа {journal['events'][-1]['elapsed']} с · ручная работа {journal['manual']} с</p>
 <details open><summary>Журнал · последние 20 записей</summary><ol>{rows}</ol></details></section>"""
 

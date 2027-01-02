@@ -391,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
                     note = moderation.submit(values) if self.path=="/moderation" else direct_review.submit(values)
                 except (KeyError, ValueError, RuntimeError, OSError, TypeError, IndexError):
                     return self.reply("Проверьте подтверждение и состояние кабинета перед повтором.".encode(), 409)
-                if self.path=="/moderation" and values.get("operation")=="inspect":
+                if self.path=="/moderation" and values.get("operation") in ("inspect","launch_check"):
                     return self.reply(('<meta charset="utf-8">'+note).encode())
                 return self.reply(('<meta charset="utf-8">'+esc(note)).encode())
             if self.path == "/monthly":

@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
 import campaign_memory as memory
 import memory_advice
+import advice_followup
 import owner_history as history
 import weekly_plan as weekly
 from owner_dashboard import STYLE
@@ -20,6 +21,7 @@ def connect(stack, root):
                              for name in ('clients','weekly','history')]
     clients.execute('CREATE TABLE IF NOT EXISTS clients(id INTEGER PRIMARY KEY,name TEXT,login TEXT,campaign TEXT,goal TEXT,UNIQUE(login,campaign))')
     memory.init(clients)
+    advice_followup.init(clients)
     weekly.init(weeks)
     history.init(tests)
     return clients,weeks,tests
@@ -152,6 +154,13 @@ def handle(h):
                 if not 0<size<=32768:
                     raise ValueError
                 data=dict(parse_qsl(h.rfile.read(size).decode(),keep_blank_values=True,max_num_fields=35))
+                if client and data.get('action')=='compare_rec':
+                    import outcome_check
+                    try:
+                        report=outcome_check.compare(db,cid,data,today,root,Path.home()/'.secrets')
+                    except Exception:
+                        report='Нет полного сравнения. Проверьте кабинет, счётчик, цель и доступность обоих отчётов.'
+                    return h.reply((f'<meta charset=utf-8><style>{STYLE}</style><a href="/owner/client?id={cid}#follow">К проверкам</a><main><h2>Кампания №{escape(client[2])}</h2><p>'+escape(report).replace('\n','</p><p>')+'</p></main>').encode())
                 if client and data.get('action')=='calculate':
                     import decision_math
                     result=decision_math.render(decision_math.calculate(data))
@@ -162,7 +171,10 @@ def handle(h):
                     except Exception:
                         result='<p>Совет не получен. Проверьте согласие, выбранные источники, отсутствие контактов, актуальность формы и доступ к модели. Повторный запрос может быть платным.</p>'
                     return h.reply((f'<meta charset=utf-8><style>{STYLE}</style><a href="/owner/client?id={cid}#memory">К памяти проекта</a><h1>Проверки для специалиста</h1>'+result).encode())
-                if client and data.get('action') in ('capture','move','archive','restore','share','unshare'):
+                if client and data.get('action') in ('approve_rec','start_rec','check_rec'):
+                    advice_followup.update(db,cid,data,today)
+                    fragment='#rec'+str(int(data['rec']))
+                elif client and data.get('action') in ('capture','move','archive','restore','share','unshare'):
                     memory.update(db,cid,data)
                     fragment='#memory'
                 elif client:
@@ -183,6 +195,7 @@ def handle(h):
             out.append(connections(root,client))
             out.append(card(weeks,tests,client,today))
             out.append(memory.panel(db,cid,today))
+            out.append(advice_followup.panel(db,cid,today))
             out.append(memory_advice.panel(db,cid))
         else:
             out.append('<h1>Клиенты</h1><main><form method=post><h2>Добавить кампанию</h2>Повторный ввод логина и номера откроет существующую карточку. Не указывайте пароли и контакты.')

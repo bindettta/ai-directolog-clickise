@@ -89,6 +89,8 @@ def page(root=None, today=None, *, digest=False):
     counts,signals=center_actions.collect(read,today,cards,warnings)
     urgent=([x for x in signals if x[1].startswith('Срочно')] + urgent +
             [x for x in signals if not x[1].startswith('Срочно')])
+    import advice_followup
+    urgent=advice_followup.reminders(read,today)+urgent
     if digest:
         return cards,counts,urgent,warnings,opened,late
     parts.append('<section>')

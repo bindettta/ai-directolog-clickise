@@ -1,0 +1,11 @@
+[Unit]
+Description=Clickise approved weekly spend check %i
+[Service]
+Type=oneshot
+User=clickise
+WorkingDirectory=/opt/clickise
+EnvironmentFile=/etc/clickise/guard-%i.env
+ExecStart=/usr/bin/python3 -B moderation.py ${CLICKISE_PROJECT} ${CLICKISE_CAMPAIGN}
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=55

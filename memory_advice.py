@@ -27,6 +27,10 @@ def evidence(db,cid):
                 if marker in body:
                     kind=signal
                     break
+        elif origin.startswith('follow:'):
+            from advice_followup import OUTCOMES
+            _,number,day,verdict=origin.split(':')
+            kind=f'контроль решения через {day} дн. · гипотеза {OUTCOMES[verdict]} по оценке специалиста'
         elif origin.startswith('task:'):
             kind='задача ранее просрочена или заблокирована'
         elif origin=='goal':
@@ -105,5 +109,12 @@ def advice(db,cid,data,*,once=False):
     answer=''.join(out)
     if once:
         with db:
+            import advice_followup
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            advice_followup.init(db)
+            today=datetime.now(ZoneInfo('Europe/Moscow')).date()
+            for pos,item in enumerate(result):
+                advice_followup.remember(db,cid,f'{ticket}:{pos}',item['check']+' · '+item['why'],today)
             db.execute('UPDATE advice_runs SET answer=? WHERE ticket=? AND client=?',(answer,ticket,cid))
     return answer

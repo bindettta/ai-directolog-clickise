@@ -30,8 +30,12 @@ def generate(model, prompt):
         params.update(resolution='1K', aspect_ratio='1:1')
     req = Request('https://api.aitunnel.ru/v1/images/generations', json.dumps(params).encode(),
                   {'Authorization':'Bearer '+key, 'Content-Type':'application/json'})
+    import service_costs
+    ticket=service_costs.begin(model)
     with urlopen(req, timeout=180) as response:
-        raw = base64.b64decode(json.loads(response.read(16000000))['data'][0]['b64_json'], validate=True)
+        result=json.loads(response.read(16000000))
+        service_costs.finish(ticket,result)
+        raw = base64.b64decode(result['data'][0]['b64_json'], validate=True)
     for signature, fmt in [(b'\x89PNG\r\n\x1a\n','png'), (b'\xff\xd8\xff','jpeg'), (b'RIFF','webp')]:
         if raw.startswith(signature) and (fmt != 'webp' or raw[8:12]==b'WEBP'):
             return fmt, raw
